@@ -320,7 +320,7 @@ export default function LiveDashboard({ isPreview = false }: LiveDashboardProps)
         {/* Homepage Preview Map replacing Flourish map with Native DCM Map */}
         {isPreview && (
           <section aria-label="Democratic Competitiveness Map Overview" className="w-full">
-            <DcmPreview isEmbedded={true} />
+            <DcmPreview isEmbedded={true} hideAside={true} />
           </section>
         )}
 

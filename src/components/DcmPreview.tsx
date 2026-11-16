@@ -308,9 +308,10 @@ const CLASS_TO_CODE: Record<string, string> = {
 
 export interface DcmPreviewProps {
   isEmbedded?: boolean;
+  hideAside?: boolean;
 }
 
-export const DcmPreview: React.FC<DcmPreviewProps> = ({ isEmbedded = false }) => {
+export const DcmPreview: React.FC<DcmPreviewProps> = ({ isEmbedded = false, hideAside = false }) => {
   const { dcmPublications } = useCMS();
 
   // Combine dynamic CMS publications (if available) with fallback prototype publications
@@ -1656,15 +1657,25 @@ export const DcmPreview: React.FC<DcmPreviewProps> = ({ isEmbedded = false }) =>
                 </svg>
               </div>
 
-              {/* Flourish-style Floating Hover Card (positioned relative to zoomed state coordinates, paused when clicked) */}
-              {!sel && hoveredState && (() => {
-                const details = getStateDetails(activePub, prevPub, hoveredState.name);
+              {/* Flourish-style Floating Hover / Pinned Card (positioned relative to zoomed state coordinates) */}
+              {(() => {
+                const selectedStateGeo = hideAside && sel
+                  ? DCM_GEO.states.find((s) => s.name === sel) || null
+                  : null;
+                const isPinned = Boolean(selectedStateGeo);
+                const activeTooltipState = selectedStateGeo
+                  ? { name: selectedStateGeo.name, cx: selectedStateGeo.cx, cy: selectedStateGeo.cy }
+                  : (!sel ? hoveredState : null);
+
+                if (!activeTooltipState) return null;
+
+                const details = getStateDetails(activePub, prevPub, activeTooltipState.name);
                 const cutoffText = activePub.cutoff || '28 September 2026';
 
                 const containerW = mapContainerRef.current?.clientWidth || 760;
                 const containerH = mapContainerRef.current?.clientHeight || 617;
-                const u = hoveredState.cx / 760;
-                const v = hoveredState.cy / 617;
+                const u = activeTooltipState.cx / 760;
+                const v = activeTooltipState.cy / 617;
                 const visualX = containerW / 2 + (u * containerW - containerW / 2) * zoom + pan.x;
                 const visualY = containerH / 2 + (v * containerH - containerH / 2) * zoom + pan.y;
 
@@ -1680,7 +1691,7 @@ export const DcmPreview: React.FC<DcmPreviewProps> = ({ isEmbedded = false }) =>
                       position: 'absolute',
                       left: `${tooltipLeft}px`,
                       top: `${tooltipTop}px`,
-                      pointerEvents: 'none',
+                      pointerEvents: isPinned ? 'auto' : 'none',
                       background: '#ffffff',
                       color: '#1c232b',
                       padding: '18px 20px',
@@ -1693,8 +1704,30 @@ export const DcmPreview: React.FC<DcmPreviewProps> = ({ isEmbedded = false }) =>
                       fontFamily: "'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
                     }}
                   >
-                    <div style={{ fontSize: '20px', fontWeight: 800, marginBottom: '12px', color: '#1c232b', letterSpacing: '-0.01em' }}>
-                      {hoveredState.name}
+                    <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '8px', marginBottom: '12px' }}>
+                      <div style={{ fontSize: '20px', fontWeight: 800, color: '#1c232b', letterSpacing: '-0.01em' }}>
+                        {activeTooltipState.name}
+                      </div>
+                      {isPinned && (
+                        <button
+                          type="button"
+                          onClick={() => selectState(null, false)}
+                          aria-label={`Close ${activeTooltipState.name} details`}
+                          title="Close"
+                          style={{
+                            background: 'transparent',
+                            border: 'none',
+                            cursor: 'pointer',
+                            color: '#64748b',
+                            fontSize: '15px',
+                            lineHeight: 1,
+                            padding: '2px 4px',
+                            borderRadius: '4px'
+                          }}
+                        >
+                          ✕
+                        </button>
+                      )}
                     </div>
 
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '13px', lineHeight: 1.45 }}>
@@ -1730,6 +1763,7 @@ export const DcmPreview: React.FC<DcmPreviewProps> = ({ isEmbedded = false }) =>
           </section>
 
           {/* RIGHT: Aside Controls & State Trend */}
+          {!hideAside && (
           <aside
             aria-label="Map controls and state trend"
             style={{
@@ -2170,6 +2204,7 @@ export const DcmPreview: React.FC<DcmPreviewProps> = ({ isEmbedded = false }) =>
               </a>
             </p>
           </aside>
+          )}
         </div>
 
         {/* DCM Explanatory Section (Standalone DCM Page) */}
