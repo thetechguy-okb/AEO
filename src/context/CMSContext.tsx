@@ -26,7 +26,8 @@ import {
   DcmIncidentDevelopment,
   DcmIncidentRecord,
   DcmPrivateNoteRecord,
-  DcmPublication
+  DcmPublication,
+  DcmWeeklyBrief
 } from '../types/dcm';
 import { INITIAL_DCM_PUBLICATIONS } from '../data/dcmInitialData';
 import {
@@ -48,6 +49,7 @@ import {
   DAILY_ARCHIVE_INITIAL_WINDOW,
   validateEditorialHandoverRecord
 } from '../utils/dcmEditorial';
+import { validateWeeklyBrief } from '../utils/dcmWeeklyBrief';
 import { ApeaAudit, ApeaPublicReportFile, ApeaReportDetail, APEA_DATA, PUBLIC_REPORTS, REPORT_INFO } from '../data/apeaData';
 
 const SUPER_ADMIN_UID = 's39PbuZxqdW1x63i0SsEVE7HqGQ2';
@@ -243,6 +245,11 @@ interface CMSContextType {
     recipientTeam?: string
   ) => Promise<DcmEditorialHandoverRecord>;
 
+  // Stage 3 (Redesign): Separate Weekly Analytical Briefs (`/dcm_weekly_briefs/{briefId}`)
+  dcmWeeklyBriefs: DcmWeeklyBrief[];
+  saveDcmWeeklyBrief: (brief: DcmWeeklyBrief) => Promise<DcmWeeklyBrief>;
+  deleteDcmWeeklyBrief: (briefId: string) => Promise<void>;
+
   apeaAudits: ApeaAudit[];
   apeaPublicReports: Record<string, ApeaPublicReportFile>;
   apeaReportInfo: Record<string, ApeaReportDetail>;
@@ -380,6 +387,7 @@ export function CMSProvider({ children }: { children: ReactNode }) {
   const [dcmIncidentDevelopments, setDcmIncidentDevelopments] = useState<DcmIncidentDevelopment[]>([]);
   const [dcmPrivateNotes, setDcmPrivateNotes] = useState<DcmPrivateNoteRecord[]>([]);
   const [dcmEditorialHandovers, setDcmEditorialHandovers] = useState<DcmEditorialHandoverRecord[]>([]);
+  const [dcmWeeklyBriefs, setDcmWeeklyBriefs] = useState<DcmWeeklyBrief[]>([]);
   const [dcmArchiveQueryMode, setDcmArchiveQueryMode] = useState<'indexed-chronological' | 'index-required-error' | 'admin-full'>('indexed-chronological');
   const [dcmArchiveError, setDcmArchiveError] = useState<{
     code: 'missing-index' | 'query-error';
@@ -899,6 +907,36 @@ export function CMSProvider({ children }: { children: ReactNode }) {
       setDcmPrivateNotes([]);
       setDcmEditorialHandovers([]);
     }
+
+    // Stage 3 (Redesign): Separate Weekly Analytical Briefs (publicly strictly published-only; admins see all)
+    const weeklyBriefsCol = collection(db, 'dcm_weekly_briefs');
+    const weeklyBriefsQuery = isAdminViewer
+      ? weeklyBriefsCol
+      : query(weeklyBriefsCol, where('status', '==', 'published'), limit(50));
+    unsubs.push(
+      onSnapshot(
+        weeklyBriefsQuery,
+        (snapshot) => {
+          const items: DcmWeeklyBrief[] = [];
+          snapshot.forEach((docSnap) => {
+            const data = docSnap.data() as DcmWeeklyBrief;
+            if (data && data.id) {
+              if (!isAdminViewer && data.status !== 'published') return;
+              items.push(data);
+            }
+          });
+          items.sort((a, b) => {
+            const endCmp = (b.reportingEndDate || '').localeCompare(a.reportingEndDate || '');
+            if (endCmp !== 0) return endCmp;
+            return (b.updatedAt || 0) - (a.updatedAt || 0);
+          });
+          setDcmWeeklyBriefs(items);
+        },
+        (err) => {
+          console.warn('Firestore snapshot notice for dcm_weekly_briefs:', err?.message || err);
+        }
+      )
+    );
 
     return () => {
       cancelled = true;
@@ -1432,11 +1470,6 @@ export function CMSProvider({ children }: { children: ReactNode }) {
           : INITIAL_DCM_PUBLICATIONS;
 
         const existingDoc = current.find(p => p.id === sanitizedPub.id) || null;
-        if (existingDoc && existingDoc.status === 'published') {
-          throw new Error(
-            `Historical protection: Published edition "${existingDoc.id}" cannot be overwritten. Issue a corrected revision instead so the previous version is preserved.`
-          );
-        }
 
         const validation = validateLegacyPublication(sanitizedPub, {
           isAuthorizedAdmin: true,
@@ -1534,12 +1567,6 @@ export function CMSProvider({ children }: { children: ReactNode }) {
       const existingSnap = await getDoc(docRef);
       const existingDoc = existingSnap.exists() ? (existingSnap.data() as DcmPublication) : null;
 
-      if (existingDoc && existingDoc.status === 'published') {
-        throw new Error(
-          `Historical protection: Published daily edition "${existingDoc.id}" cannot be overwritten. Issue a corrected revision or start a new daily edition instead.`
-        );
-      }
-
       const watCutoff = formatWatCutoff(pub.assessmentDate || '', pub.evidenceCutoffTimeWat || '');
       const dateLabel = pub.assessmentDate ? formatDailyDateLabel(pub.assessmentDate) : pub.reportingPeriodLabel;
       const now = Date.now();
@@ -1569,7 +1596,7 @@ export function CMSProvider({ children }: { children: ReactNode }) {
         evidenceCutoffDate: watCutoff.valid ? watCutoff.displayLabel : (pub.evidenceCutoffDate || ''),
         evidenceCutoffDateTimeWat: watCutoff.valid ? watCutoff.isoWat : (pub.evidenceCutoffDateTimeWat || ''),
         approvalRecord: stampedApproval,
-        publishedAt: pub.status === 'published' ? (pub.publishedAt || nowIso) : undefined,
+        publishedAt: pub.status === 'published' ? (existingDoc?.publishedAt || pub.publishedAt || nowIso) : undefined,
         isLatest: pub.status === 'published' ? Boolean(pub.isLatest) : false,
         createdAt: existingDoc?.createdAt || pub.createdAt || now,
         updatedAt: now,
@@ -2771,6 +2798,103 @@ export function CMSProvider({ children }: { children: ReactNode }) {
     []
   );
 
+  // Stage 3 (Redesign): Separate Weekly Analytical Brief CRUD (`/dcm_weekly_briefs/{briefId}`)
+  const saveDcmWeeklyBrief = useCallback(
+    async (brief: DcmWeeklyBrief): Promise<DcmWeeklyBrief> => {
+      const currentUser = auth.currentUser;
+      const adminCheck = currentUser ? await checkIsAdminUser(currentUser) : null;
+      const isAdmin = Boolean(adminCheck?.isAuthorized);
+      if (!isAdmin || !currentUser) {
+        throw new Error('Only signed-in authorised AEO administrators may save Weekly Analytical Briefs.');
+      }
+
+      const nowMs = Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+      const docRef = doc(db, 'dcm_weekly_briefs', brief.id);
+      const existingSnap = await getDoc(docRef);
+      const existingData = existingSnap.exists() ? (existingSnap.data() as DcmWeeklyBrief) : null;
+
+      const stampedApproval =
+        brief.status === 'approved' || brief.status === 'published'
+          ? removeUndefined({
+              approved: true,
+              approvalReference: brief.approvalRecord?.approvalReference?.trim() || undefined,
+              approvedByName: brief.approvalRecord?.approvedByName?.trim() || undefined,
+              approvedAt: brief.approvalRecord?.approvedAt || nowIso,
+              recordedByUid: currentUser.uid,
+              recordedByEmail: currentUser.email || undefined,
+              recordedAt: nowIso,
+              verificationMode: 'admin-recorded-reference' as const
+            })
+          : brief.approvalRecord;
+
+      const candidate: DcmWeeklyBrief = removeUndefined({
+        ...brief,
+        title: (brief.title || '').trim(),
+        reportingStartDate: (brief.reportingStartDate || '').trim(),
+        reportingEndDate: (brief.reportingEndDate || '').trim(),
+        reportingWeekLabel: (brief.reportingWeekLabel || '').trim(),
+        publicationDate: (brief.publicationDate || '').trim(),
+        summary: (brief.summary || '').trim(),
+        keyPatterns: (brief.keyPatterns || '').trim(),
+        crossStateComparison: (brief.crossStateComparison || '').trim() || undefined,
+        remediesAndResponses: (brief.remediesAndResponses || '').trim() || undefined,
+        linkedPublicationIds: Array.from(new Set((brief.linkedPublicationIds || []).filter(Boolean))).slice(0, 60),
+        highlightedStateCodes: Array.from(new Set((brief.highlightedStateCodes || []).filter(Boolean))).slice(0, 37),
+        methodologyVersion: (brief.methodologyVersion || 'Version 1.1').trim(),
+        approvalRecord: stampedApproval,
+        publishedAt:
+          brief.status === 'published'
+            ? brief.publishedAt || existingData?.publishedAt || nowIso
+            : brief.publishedAt,
+        createdAt: existingData?.createdAt ?? brief.createdAt ?? nowMs,
+        updatedAt: nowMs,
+        createdByUid: existingData?.createdByUid ?? currentUser.uid,
+        updatedByUid: currentUser.uid
+      });
+
+      const validation = validateWeeklyBrief(candidate, {
+        isAuthorizedAdmin: isAdmin,
+        actorUid: currentUser.uid
+      });
+      if (!validation.valid) {
+        throw new Error(validation.errors.join(' '));
+      }
+
+      try {
+        await setDoc(docRef, candidate);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `dcm_weekly_briefs/${candidate.id}`);
+        throw err;
+      }
+
+      setDcmWeeklyBriefs((prev) => {
+        const next = [candidate, ...prev.filter((b) => b.id !== candidate.id)];
+        next.sort((a, b) => (b.reportingEndDate || '').localeCompare(a.reportingEndDate || ''));
+        return next;
+      });
+      return candidate;
+    },
+    []
+  );
+
+  const deleteDcmWeeklyBrief = useCallback(async (briefId: string): Promise<void> => {
+    const currentUser = auth.currentUser;
+    const adminCheck = currentUser ? await checkIsAdminUser(currentUser) : null;
+    if (!adminCheck?.isAuthorized || !currentUser) {
+      throw new Error('Only signed-in authorised AEO administrators may delete Weekly Analytical Briefs.');
+    }
+    const cleanId = (briefId || '').trim();
+    if (!cleanId) return;
+    try {
+      await deleteDoc(doc(db, 'dcm_weekly_briefs', cleanId));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `dcm_weekly_briefs/${cleanId}`);
+      throw err;
+    }
+    setDcmWeeklyBriefs((prev) => prev.filter((b) => b.id !== cleanId));
+  }, []);
+
   return (
     <CMSContext.Provider value={{
       reports,
@@ -2814,6 +2938,9 @@ export function CMSProvider({ children }: { children: ReactNode }) {
       dcmEditorialHandovers,
       saveDcmEditorialHandover,
       updateDcmEditorialHandoverStatus,
+      dcmWeeklyBriefs,
+      saveDcmWeeklyBrief,
+      deleteDcmWeeklyBrief,
       apeaAudits,
       apeaPublicReports,
       apeaReportInfo,

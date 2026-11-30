@@ -47,6 +47,7 @@ import {
   generateNewsletterDcwExtract,
   generateWebsiteDailySummaryExtract
 } from '../utils/dcmEditorial';
+import { buildBroadcastMapUrl } from '../utils/dcmWeeklyBrief';
 
 export interface DcmEditorialPublishingViewProps {
   allPublications: DcmPublication[];
@@ -620,6 +621,39 @@ ${activeExtract.html}
                   )}
                   <span>Copy permanent state link</span>
                 </button>
+                {newsletterExtract && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleCopyText(
+                        newsletterExtract.plainText,
+                        'quick-newsletter',
+                        `Copied newsletter-ready summary and dated state link for ${canonicalSource.stateName}.`
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 py-2 bg-slate-50 hover:bg-slate-100 text-ink border border-line rounded-xl text-xs font-mono font-semibold cursor-pointer"
+                  >
+                    {copiedKey === 'quick-newsletter' ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-700" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5 text-brand-blue" />
+                    )}
+                    <span>Copy newsletter summary</span>
+                  </button>
+                )}
+                <a
+                  href={buildBroadcastMapUrl({
+                    publication: selectedPublication,
+                    stateName: canonicalSource.stateName,
+                    relative: true
+                  })}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 py-2 bg-[#0B1F3A] hover:bg-[#134074] text-white border border-[#0B1F3A] rounded-xl text-xs font-mono font-semibold"
+                >
+                  <Radio className="w-3.5 h-3.5" />
+                  <span>Open ClearPath broadcast view</span>
+                </a>
                 <a
                   href={canonicalSource.permanentStateRelativeUrl}
                   target="_blank"

@@ -334,13 +334,20 @@ async function main() {
       await assertFails(setDoc(doc(activeAdminDb, 'dcm_evidence', unverifiedPublic.id), unverifiedPublic));
     });
 
-    // 6. Published records cannot be silently updated; delete is restricted strictly to authorised admins
-    await runCheck('6. Published daily records & evidence block silent update, deny non-admin delete, and allow authorised admin delete', async () => {
+    // 6. Authorised admins can edit published daily publications (with valid approval & UID), evidence stays immutable, and non-admins are always denied
+    await runCheck('6. Authorised admins can edit published daily records; evidence blocks silent update; non-admins denied update/delete', async () => {
+      await assertSucceeds(
+        updateDoc(doc(activeAdminDb, 'dcm_daily_publications', 'dcm-daily-2026-11-19-pub'), {
+          summary: 'Updated approved daily summary by active admin.',
+          updatedByUid: ACTIVE_ADMIN_UID,
+          'approvalRecord.recordedByUid': ACTIVE_ADMIN_UID
+        })
+      );
       for (const db of [activeAdminDb, ownerDb]) {
-        await assertFails(updateDoc(doc(db, 'dcm_daily_publications', 'dcm-daily-2026-11-19-pub'), { summary: 'Tampered summary' }));
         await assertFails(updateDoc(doc(db, 'dcm_evidence', 'ev-pub-public'), { title: 'Tampered evidence' }));
       }
       for (const db of [anonDb, ordinaryDb, suspendedDb]) {
+        await assertFails(updateDoc(doc(db, 'dcm_daily_publications', 'dcm-daily-2026-11-19-pub'), { summary: 'Unauthorised edit' }));
         await assertFails(deleteDoc(doc(db, 'dcm_daily_publications', 'dcm-daily-2026-11-19-pub')));
         await assertFails(deleteDoc(doc(db, 'dcm_evidence', 'ev-pub-public')));
       }

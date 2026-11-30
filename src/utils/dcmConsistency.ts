@@ -1,9 +1,11 @@
 import {
   DcmClassification,
+  DcmMonitoringDomain,
   DcmPublication,
   DcmStateRecord,
   DCM_CLASSIFICATIONS,
   DCM_COLORS,
+  DCM_MONITORING_DOMAINS,
   NIGERIA_37_JURISDICTIONS,
   NigeriaJurisdiction
 } from '../types/dcm';
@@ -281,6 +283,8 @@ export interface CanonicalStateView {
   carriedForward: boolean;
   carriedForwardFromPublicationId?: string;
   lastSubstantiveReviewDate: string;
+  practicalCompetitivenessEffect: string;
+  monitoringDomains: DcmMonitoringDomain[];
 }
 
 export const TRANSPARENT_MISSING_CLASSIFICATION_NOTE =
@@ -344,7 +348,9 @@ export function resolveCanonicalStateView(
       evidenceSummary: '',
       rightOfResponseLabel: 'Not recorded',
       carriedForward: false,
-      lastSubstantiveReviewDate: ''
+      lastSubstantiveReviewDate: '',
+      practicalCompetitivenessEffect: '',
+      monitoringDomains: []
     };
   }
 
@@ -398,7 +404,13 @@ export function resolveCanonicalStateView(
     rightOfResponseLabel,
     carriedForward,
     carriedForwardFromPublicationId: rec.carriedForwardFromPublicationId,
-    lastSubstantiveReviewDate: (rec.lastSubstantiveReviewDate || '').trim()
+    lastSubstantiveReviewDate: (rec.lastSubstantiveReviewDate || '').trim(),
+    practicalCompetitivenessEffect: (rec.practicalCompetitivenessEffect || '').trim(),
+    monitoringDomains: Array.isArray(rec.monitoringDomains)
+      ? rec.monitoringDomains.filter((d): d is DcmMonitoringDomain =>
+          DCM_MONITORING_DOMAINS.includes(d as DcmMonitoringDomain)
+        )
+      : []
   };
 }
 

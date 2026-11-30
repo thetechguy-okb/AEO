@@ -3,12 +3,18 @@ import {
   DcmEvidenceRecord,
   DcmEvidenceVerificationStatus,
   DcmIncidentDevelopment,
+  DcmIncidentDevelopmentType,
   DcmIncidentRecord,
   DcmInstitutionalResponse,
+  DcmMonitoringDomain,
   DcmPrivateNoteRecord,
   DcmPublication,
   DcmSourceReference,
+  DcmTariffVenueRecord,
+  DCM_DEVELOPMENT_TYPES,
   DCM_EVIDENCE_VERIFICATION_STATUSES,
+  DCM_MONITORING_DOMAINS,
+  DCM_TARIFF_RECORD_TYPES,
   NIGERIA_37_JURISDICTIONS
 } from '../types/dcm';
 import {
@@ -260,6 +266,52 @@ export function validateEvidenceRecord(
     errors.push('A valid source publication date (YYYY-MM-DD) is required.');
   }
 
+  if (record.eventDate && !parseIsoDate(record.eventDate)) {
+    errors.push('Event date must be a valid YYYY-MM-DD date.');
+  }
+
+  if (record.aeoReviewDate && !parseIsoDate(record.aeoReviewDate)) {
+    errors.push('AEO review date must be a valid YYYY-MM-DD date.');
+  }
+
+  if (
+    record.monitoringDomain &&
+    !DCM_MONITORING_DOMAINS.includes(record.monitoringDomain as DcmMonitoringDomain)
+  ) {
+    errors.push('Monitoring domain must be one of the 5 approved AEO monitoring domains.');
+  }
+
+  if (record.practicalEffect && record.practicalEffect.trim().length > 2000) {
+    errors.push('Practical effect on political participation must be 2000 characters or fewer.');
+  }
+
+  if (record.tariffRecord) {
+    const tr = record.tariffRecord;
+    if (!tr.recordType || !DCM_TARIFF_RECORD_TYPES.includes(tr.recordType)) {
+      errors.push(
+        'Tariff / venue record type must be Published tariff, Invoice, Payment, Waiver, or Refusal.'
+      );
+    }
+    if (!tr.authority || tr.authority.trim().length < 2 || tr.authority.trim().length > 200) {
+      errors.push('Tariff / venue record requires the issuing authority (2–200 characters).');
+    }
+    if (!tr.transactionDate || !parseIsoDate(tr.transactionDate)) {
+      errors.push('Tariff / venue record requires a valid date (YYYY-MM-DD).');
+    }
+    if (!tr.category || tr.category.trim().length < 2 || tr.category.trim().length > 120) {
+      errors.push('Tariff / venue record requires a category (2–120 characters, e.g. Billboard or Public venue).');
+    }
+    if (tr.amountOrTerms && tr.amountOrTerms.trim().length > 240) {
+      errors.push('Tariff / venue amount or terms must be 240 characters or fewer.');
+    }
+    if (tr.comparableTransaction && tr.comparableTransaction.trim().length > 500) {
+      errors.push('Comparable within-state transaction note must be 500 characters or fewer.');
+    }
+    if (!tr.practicalEffect || tr.practicalEffect.trim().length < 5 || tr.practicalEffect.trim().length > 1000) {
+      errors.push('Tariff / venue record requires a practical effect description (5–1000 characters).');
+    }
+  }
+
   const urlCheck = sanitizeExternalUrl(record.sourceUrl);
   if (!urlCheck.valid) {
     errors.push(urlCheck.error || 'Invalid source URL.');
@@ -367,6 +419,17 @@ export function validateIncidentRecord(
     errors.push('A valid first reported date (YYYY-MM-DD) is required.');
   }
 
+  if (
+    record.monitoringDomain &&
+    !DCM_MONITORING_DOMAINS.includes(record.monitoringDomain as DcmMonitoringDomain)
+  ) {
+    errors.push('Incident monitoring domain must be one of the 5 approved AEO monitoring domains.');
+  }
+
+  if (record.practicalEffect && record.practicalEffect.trim().length > 2000) {
+    errors.push('Incident practical effect must be 2000 characters or fewer.');
+  }
+
   if (record.visibility !== 'public' && record.visibility !== 'private') {
     errors.push('Visibility status must be explicitly set to "public" or "private".');
   }
@@ -425,6 +488,13 @@ export function validateIncidentDevelopment(
 
   if (!dev.researchStatusLabel || dev.researchStatusLabel.trim().length < 2 || dev.researchStatusLabel.trim().length > 120) {
     errors.push('Research-supplied development status label is required.');
+  }
+
+  if (
+    dev.developmentType &&
+    !DCM_DEVELOPMENT_TYPES.includes(dev.developmentType as DcmIncidentDevelopmentType)
+  ) {
+    errors.push('Development type must be Initial incident, Institutional / police response, Subsequent access / remedy, or Editorial update.');
   }
 
   if (dev.visibility !== 'public' && dev.visibility !== 'private') {
@@ -504,6 +574,13 @@ export interface ResolvedEvidenceDisplayItem {
   sourceName: string;
   sourcePublicationDate: string;
   sourceDateDisplay: string;
+  eventDate?: string;
+  eventDateDisplay: string;
+  aeoReviewDate?: string;
+  aeoReviewDateDisplay: string;
+  monitoringDomain?: DcmMonitoringDomain;
+  practicalEffect: string;
+  tariffRecord: DcmTariffVenueRecord | null;
   safeSourceUrl: string | null;
   documentReference: string;
   verificationStatus: DcmEvidenceVerificationStatus;
@@ -514,6 +591,7 @@ export interface ResolvedEvidenceDisplayItem {
   revisionNumber: number;
   supersedesEvidenceId?: string;
   publishedAt?: string;
+  reviewDateDisplay: string;
 }
 
 export interface ResolvedDevelopmentDisplayItem {
@@ -524,6 +602,7 @@ export interface ResolvedDevelopmentDisplayItem {
   title: string;
   approvedDescription: string;
   researchStatusLabel: string;
+  developmentType?: DcmIncidentDevelopmentType;
   isRemedyOrFollowUp: boolean;
   sourceReferences: Array<{
     sourceName: string;
@@ -545,6 +624,8 @@ export interface ResolvedIncidentDisplayItem {
   researchStatusLabel: string;
   firstReportedDate: string;
   firstReportedDateDisplay: string;
+  monitoringDomain?: DcmMonitoringDomain;
+  practicalEffect: string;
   approvalReference: string;
   revisionNumber: number;
   supersedesIncidentId?: string;
@@ -584,6 +665,14 @@ export interface HistoricalStateEditionEntry {
   evidenceTitles: string[];
 }
 
+export type DcmStateMovementCategory =
+  | 'first-assessment'
+  | 'colour-change'
+  | 'new-evidence-no-change'
+  | 'carried-forward'
+  | 'correction'
+  | 'insufficient-evidence';
+
 export interface StateAssessmentPanelData {
   stateCode: string;
   stateName: string;
@@ -596,12 +685,22 @@ export interface StateAssessmentPanelData {
   classificationChangedFromPrevious: boolean;
   approvedChangeOrRetentionReason: string;
   hasApprovedChangeOrRetentionReason: boolean;
-  // B. Supporting Evidence
+  movementCategory: DcmStateMovementCategory;
+  isEditionCorrection: boolean;
+  editionRevisionNote: string;
+  // B. Supporting Evidence (edition-scoped + carried-forward inheritance for Abia test)
   supportingEvidence: ResolvedEvidenceDisplayItem[];
+  hasNewEvidenceInEdition: boolean;
+  inheritedSupportingEvidence: ResolvedEvidenceDisplayItem[];
+  effectiveSupportingEvidence: ResolvedEvidenceDisplayItem[];
+  underlyingAssessmentDateLabel: string | null;
+  underlyingPublicationId: string | null;
   // C. Institutional Response
   institutionalResponse: ResolvedInstitutionalResponseSummary;
-  // D. Incident History
+  // D. Incident History (edition-scoped + carried-forward inheritance)
   incidents: ResolvedIncidentDisplayItem[];
+  inheritedIncidents: ResolvedIncidentDisplayItem[];
+  effectiveIncidents: ResolvedIncidentDisplayItem[];
   // E. Historical Information
   historicalEditions: HistoricalStateEditionEntry[];
 }
@@ -665,9 +764,97 @@ function toSafeSourceRefDisplay(ref: DcmSourceReference) {
   };
 }
 
+function mapEvidenceToDisplayItem(ev: DcmEvidenceRecord): ResolvedEvidenceDisplayItem {
+  const urlCheck = sanitizeExternalUrl(ev.sourceUrl);
+  const explicitReviewIso = (ev.aeoReviewDate || '').trim();
+  const fallbackReviewIso = (ev.approvalRecord?.approvedAt || ev.publishedAt || '').slice(0, 10);
+  const resolvedReviewIso = explicitReviewIso || fallbackReviewIso;
+  const eventIso = (ev.eventDate || '').trim();
+
+  return {
+    id: ev.id,
+    stateCode: ev.stateCode,
+    incidentId: ev.incidentId,
+    title: ev.title.trim(),
+    publicDescription: ev.publicDescription.trim(),
+    sourceName: ev.sourceName.trim(),
+    sourcePublicationDate: ev.sourcePublicationDate,
+    sourceDateDisplay: formatIsoDateShort(ev.sourcePublicationDate),
+    eventDate: eventIso || undefined,
+    eventDateDisplay: eventIso ? formatIsoDateShort(eventIso) : '',
+    aeoReviewDate: explicitReviewIso || undefined,
+    aeoReviewDateDisplay: explicitReviewIso ? formatIsoDateShort(explicitReviewIso) : '',
+    monitoringDomain: ev.monitoringDomain,
+    practicalEffect: (ev.practicalEffect || '').trim(),
+    tariffRecord: ev.tariffRecord || null,
+    safeSourceUrl: urlCheck.valid ? urlCheck.sanitizedUrl : null,
+    documentReference: (ev.documentReference || '').trim(),
+    verificationStatus: ev.verificationStatus,
+    isDisputed: Boolean(ev.isDisputed),
+    disputedClaimNote: (ev.disputedClaimNote || '').trim(),
+    institutionalResponse: ev.institutionalResponse || null,
+    approvalReference: ev.approvalRecord?.approvalReference || '',
+    revisionNumber: ev.revisionNumber || 1,
+    supersedesEvidenceId: ev.supersedesEvidenceId,
+    publishedAt: ev.publishedAt,
+    reviewDateDisplay: resolvedReviewIso ? formatIsoDateShort(resolvedReviewIso) : ''
+  };
+}
+
+function mapIncidentsWithDevelopments(
+  scopedIncidents: DcmIncidentRecord[],
+  scopedDevs: DcmIncidentDevelopment[]
+): ResolvedIncidentDisplayItem[] {
+  return scopedIncidents.map((inc) => {
+    const matchingIds = new Set<string>([inc.id]);
+    if (inc.supersedesIncidentId) matchingIds.add(inc.supersedesIncidentId);
+    matchingIds.add(inc.id.replace(/-r\d+$/, ''));
+
+    const devsForIncident = scopedDevs
+      .filter((d) => matchingIds.has(d.incidentId) || matchingIds.has(d.incidentId.replace(/-r\d+$/, '')))
+      .sort((a, b) => {
+        const dCmp = (a.developmentDate || '').localeCompare(b.developmentDate || '');
+        if (dCmp !== 0) return dCmp;
+        return (a.createdAt || 0) - (b.createdAt || 0);
+      })
+      .map((d): ResolvedDevelopmentDisplayItem => ({
+        id: d.id,
+        incidentId: d.incidentId,
+        developmentDate: d.developmentDate,
+        developmentDateDisplay: formatIsoDateShort(d.developmentDate),
+        title: d.title.trim(),
+        approvedDescription: d.approvedDescription.trim(),
+        researchStatusLabel: d.researchStatusLabel.trim(),
+        developmentType: d.developmentType,
+        isRemedyOrFollowUp: Boolean(d.isRemedyOrFollowUp),
+        sourceReferences: (d.sourceReferences || []).map(toSafeSourceRefDisplay),
+        approvalReference: d.approvalRecord?.approvalReference || '',
+        revisionNumber: d.revisionNumber || 1,
+        supersedesDevelopmentId: d.supersedesDevelopmentId
+      }));
+
+    return {
+      id: inc.id,
+      stateCode: inc.stateCode,
+      title: inc.title.trim(),
+      summary: inc.summary.trim(),
+      researchStatusLabel: inc.researchStatusLabel.trim(),
+      firstReportedDate: inc.firstReportedDate,
+      firstReportedDateDisplay: formatIsoDateShort(inc.firstReportedDate),
+      monitoringDomain: inc.monitoringDomain,
+      practicalEffect: (inc.practicalEffect || '').trim(),
+      approvalReference: inc.approvalRecord?.approvalReference || '',
+      revisionNumber: inc.revisionNumber || 1,
+      supersedesIncidentId: inc.supersedesIncidentId,
+      developments: devsForIncident
+    };
+  });
+}
+
 /**
- * Resolves all five Stage 3 state assessment sections (A–E) from Stage 2's canonical selected publication
- * plus public approved evidence, incidents, and developments. Never invents data or alters classifications.
+ * Resolves all five Stage 3 state assessment sections (A–E) plus Stage 1 carried-forward
+ * evidence inheritance (the Abia test) from the canonical selected publication and public
+ * approved evidence, incidents, and developments. Never invents data or alters classifications.
  */
 export function resolveStateAssessmentPanelData(params: {
   selectedPub: DcmPublication;
@@ -718,38 +905,128 @@ export function resolveStateAssessmentPanelData(params: {
     (ev) => ev.supersedesEvidenceId,
     (ev) => ev.sourcePublicationDate
   ).sort((a, b) => {
-    // Newest source publication date first
     const dateCmp = (b.sourcePublicationDate || '').localeCompare(a.sourcePublicationDate || '');
     if (dateCmp !== 0) return dateCmp;
     return (b.revisionNumber || 1) - (a.revisionNumber || 1);
   });
 
-  const supportingEvidence: ResolvedEvidenceDisplayItem[] = scopedEvidence.map((ev) => {
-    const urlCheck = sanitizeExternalUrl(ev.sourceUrl);
-    return {
-      id: ev.id,
-      stateCode: ev.stateCode,
-      incidentId: ev.incidentId,
-      title: ev.title.trim(),
-      publicDescription: ev.publicDescription.trim(),
-      sourceName: ev.sourceName.trim(),
-      sourcePublicationDate: ev.sourcePublicationDate,
-      sourceDateDisplay: formatIsoDateShort(ev.sourcePublicationDate),
-      safeSourceUrl: urlCheck.valid ? urlCheck.sanitizedUrl : null,
-      documentReference: (ev.documentReference || '').trim(),
-      verificationStatus: ev.verificationStatus,
-      isDisputed: Boolean(ev.isDisputed),
-      disputedClaimNote: (ev.disputedClaimNote || '').trim(),
-      institutionalResponse: ev.institutionalResponse || null,
-      approvalReference: ev.approvalRecord?.approvalReference || '',
-      revisionNumber: ev.revisionNumber || 1,
-      supersedesEvidenceId: ev.supersedesEvidenceId,
-      publishedAt: ev.publishedAt
-    };
-  });
+  const supportingEvidence: ResolvedEvidenceDisplayItem[] = scopedEvidence.map(mapEvidenceToDisplayItem);
+  const hasNewEvidenceInEdition = supportingEvidence.length > 0;
 
-  // C. Institutional Response (derived from scoped approved public evidence + state's rightOfResponseStatus)
-  const structuredResponses = supportingEvidence
+  // Carried-forward evidence inheritance (Abia test):
+  // When no new evidence was added in the current edition, walk earlier published editions (<= selectedPub)
+  // to surface the underlying assessment's approved public evidence instead of showing a blank "0".
+  const selectedIndexInAll = (allPublishedSortedAsc || []).findIndex((p) => p.id === selectedPub.id);
+  const priorEditionsDesc =
+    selectedIndexInAll > 0
+      ? [...allPublishedSortedAsc.slice(0, selectedIndexInAll)].reverse()
+      : [...(allPublishedSortedAsc || [])]
+          .filter((p) => p.id !== selectedPub.id && getDcmChronoTimestamp(p) <= getDcmChronoTimestamp(selectedPub))
+          .reverse();
+
+  let inheritedSupportingEvidence: ResolvedEvidenceDisplayItem[] = [];
+  let underlyingAssessmentDateLabel: string | null = null;
+  let underlyingPublicationId: string | null = null;
+
+  // First check explicit carriedForwardFromPublicationId or lastSubstantiveReviewDate on the state record
+  const rawStateRecord =
+    selectedPub.classifications?.[stateCode] ||
+    selectedPub.classifications?.[currentView.stateName] ||
+    selectedPub.classifications?.[currentView.mapName];
+
+  if (rawStateRecord?.carriedForwardFromPublicationId) {
+    const originPub = (allPublishedSortedAsc || []).find(
+      (p) => p.id === rawStateRecord.carriedForwardFromPublicationId
+    );
+    if (originPub) {
+      underlyingPublicationId = originPub.id;
+      underlyingAssessmentDateLabel = resolvePublicationMetadata(originPub).periodLabel;
+    }
+  }
+  if (!underlyingAssessmentDateLabel && currentView.lastSubstantiveReviewDate) {
+    underlyingAssessmentDateLabel = formatIsoDateShort(currentView.lastSubstantiveReviewDate) || currentView.lastSubstantiveReviewDate;
+  }
+
+  if (!hasNewEvidenceInEdition && !currentView.isClassificationUnavailable && currentView.classification !== 'Insufficient evidence') {
+    const seenIds = new Set<string>();
+    const supersededAcrossPrior = new Set<string>();
+    const collectedRaw: DcmEvidenceRecord[] = [];
+
+    for (const priorPub of priorEditionsDesc) {
+      const priorState = resolveCanonicalStateView(priorPub, stateCode);
+      const priorScoped = filterScopedActiveVersions(
+        publicEvidenceOnly,
+        stateCode,
+        priorPub,
+        (ev) => ev.supersedesEvidenceId,
+        (ev) => ev.sourcePublicationDate
+      );
+
+      if (priorScoped.length > 0) {
+        if (!underlyingPublicationId) {
+          underlyingPublicationId = priorPub.id;
+        }
+        if (!underlyingAssessmentDateLabel) {
+          underlyingAssessmentDateLabel = resolvePublicationMetadata(priorPub).periodLabel;
+        }
+        for (const ev of priorScoped) {
+          if (ev.supersedesEvidenceId) supersededAcrossPrior.add(ev.supersedesEvidenceId);
+          if (!seenIds.has(ev.id)) {
+            seenIds.add(ev.id);
+            collectedRaw.push(ev);
+          }
+        }
+      }
+
+      // Stop walking past a classification change once we have found the underlying edition's colour boundary
+      if (
+        priorState.classification !== currentView.classification &&
+        collectedRaw.length > 0
+      ) {
+        break;
+      }
+    }
+
+    inheritedSupportingEvidence = collectedRaw
+      .filter((ev) => !supersededAcrossPrior.has(ev.id))
+      .sort((a, b) => {
+        const dateCmp = (b.sourcePublicationDate || '').localeCompare(a.sourcePublicationDate || '');
+        if (dateCmp !== 0) return dateCmp;
+        return (b.revisionNumber || 1) - (a.revisionNumber || 1);
+      })
+      .map(mapEvidenceToDisplayItem);
+  }
+
+  // If still no underlyingAssessmentDateLabel and classification was retained across earlier editions,
+  // find the earliest contiguous edition where this state entered its current classification.
+  if (
+    !underlyingAssessmentDateLabel &&
+    !hasNewEvidenceInEdition &&
+    !classificationChangedFromPrevious &&
+    currentView.classification !== 'Insufficient evidence' &&
+    priorEditionsDesc.length > 0
+  ) {
+    let earliestContiguousPub: DcmPublication | null = null;
+    for (const priorPub of priorEditionsDesc) {
+      const priorState = resolveCanonicalStateView(priorPub, stateCode);
+      if (priorState.classification === currentView.classification) {
+        earliestContiguousPub = priorPub;
+      } else {
+        break;
+      }
+    }
+    if (earliestContiguousPub) {
+      underlyingPublicationId = underlyingPublicationId || earliestContiguousPub.id;
+      underlyingAssessmentDateLabel = resolvePublicationMetadata(earliestContiguousPub).periodLabel;
+    }
+  }
+
+  const effectiveSupportingEvidence = hasNewEvidenceInEdition
+    ? supportingEvidence
+    : inheritedSupportingEvidence;
+
+  // C. Institutional Response (derived from effective approved public evidence + state's rightOfResponseStatus)
+  const structuredResponses = effectiveSupportingEvidence
     .filter((ev) => ev.institutionalResponse && (ev.institutionalResponse.requested || ev.institutionalResponse.received || (ev.institutionalResponse.publicSummary || '').trim()))
     .map((ev) => {
       const resp = ev.institutionalResponse!;
@@ -818,7 +1095,6 @@ export function resolveStateAssessmentPanelData(params: {
     (inc) => inc.firstReportedDate
   ).sort((a, b) => (b.firstReportedDate || '').localeCompare(a.firstReportedDate || ''));
 
-  // Build map from canonical incident root ID (supporting superseded parent links too) to developments
   const scopedDevs = filterScopedActiveVersions(
     publicDevsOnly,
     stateCode,
@@ -827,48 +1103,84 @@ export function resolveStateAssessmentPanelData(params: {
     (dev) => dev.developmentDate
   );
 
-  const incidents: ResolvedIncidentDisplayItem[] = scopedIncidents.map((inc) => {
-    const matchingIds = new Set<string>([inc.id]);
-    if (inc.supersedesIncidentId) matchingIds.add(inc.supersedesIncidentId);
-    // Also match root ID without -rN suffix if a development pointed to the original incident
-    matchingIds.add(inc.id.replace(/-r\d+$/, ''));
+  const incidents: ResolvedIncidentDisplayItem[] = mapIncidentsWithDevelopments(scopedIncidents, scopedDevs);
 
-    const devsForIncident = scopedDevs
-      .filter((d) => matchingIds.has(d.incidentId) || matchingIds.has(d.incidentId.replace(/-r\d+$/, '')))
-      .sort((a, b) => {
-        const dCmp = (a.developmentDate || '').localeCompare(b.developmentDate || '');
-        if (dCmp !== 0) return dCmp;
-        return (a.createdAt || 0) - (b.createdAt || 0);
-      })
-      .map((d): ResolvedDevelopmentDisplayItem => ({
-        id: d.id,
-        incidentId: d.incidentId,
-        developmentDate: d.developmentDate,
-        developmentDateDisplay: formatIsoDateShort(d.developmentDate),
-        title: d.title.trim(),
-        approvedDescription: d.approvedDescription.trim(),
-        researchStatusLabel: d.researchStatusLabel.trim(),
-        isRemedyOrFollowUp: Boolean(d.isRemedyOrFollowUp),
-        sourceReferences: (d.sourceReferences || []).map(toSafeSourceRefDisplay),
-        approvalReference: d.approvalRecord?.approvalReference || '',
-        revisionNumber: d.revisionNumber || 1,
-        supersedesDevelopmentId: d.supersedesDevelopmentId
-      }));
+  // Carry forward earlier incidents when no new incidents are directly linked to the current edition
+  let inheritedIncidents: ResolvedIncidentDisplayItem[] = [];
+  if (incidents.length === 0 && currentView.classification !== 'Insufficient evidence' && priorEditionsDesc.length > 0) {
+    const seenIncIds = new Set<string>();
+    const supersededIncIds = new Set<string>();
+    const collectedIncs: DcmIncidentRecord[] = [];
+    const seenDevIds = new Set<string>();
+    const supersededDevIds = new Set<string>();
+    const collectedDevs: DcmIncidentDevelopment[] = [];
 
-    return {
-      id: inc.id,
-      stateCode: inc.stateCode,
-      title: inc.title.trim(),
-      summary: inc.summary.trim(),
-      researchStatusLabel: inc.researchStatusLabel.trim(),
-      firstReportedDate: inc.firstReportedDate,
-      firstReportedDateDisplay: formatIsoDateShort(inc.firstReportedDate),
-      approvalReference: inc.approvalRecord?.approvalReference || '',
-      revisionNumber: inc.revisionNumber || 1,
-      supersedesIncidentId: inc.supersedesIncidentId,
-      developments: devsForIncident
-    };
-  });
+    for (const priorPub of priorEditionsDesc) {
+      const priorIncs = filterScopedActiveVersions(
+        publicIncidentsOnly,
+        stateCode,
+        priorPub,
+        (inc) => inc.supersedesIncidentId,
+        (inc) => inc.firstReportedDate
+      );
+      const priorDevs = filterScopedActiveVersions(
+        publicDevsOnly,
+        stateCode,
+        priorPub,
+        (dev) => dev.supersedesDevelopmentId,
+        (dev) => dev.developmentDate
+      );
+      for (const inc of priorIncs) {
+        if (inc.supersedesIncidentId) supersededIncIds.add(inc.supersedesIncidentId);
+        if (!seenIncIds.has(inc.id)) {
+          seenIncIds.add(inc.id);
+          collectedIncs.push(inc);
+        }
+      }
+      for (const dev of priorDevs) {
+        if (dev.supersedesDevelopmentId) supersededDevIds.add(dev.supersedesDevelopmentId);
+        if (!seenDevIds.has(dev.id)) {
+          seenDevIds.add(dev.id);
+          collectedDevs.push(dev);
+        }
+      }
+      if (collectedIncs.length > 0) break;
+    }
+
+    inheritedIncidents = mapIncidentsWithDevelopments(
+      collectedIncs
+        .filter((i) => !supersededIncIds.has(i.id))
+        .sort((a, b) => (b.firstReportedDate || '').localeCompare(a.firstReportedDate || '')),
+      collectedDevs.filter((d) => !supersededDevIds.has(d.id))
+    );
+  }
+
+  const effectiveIncidents = incidents.length > 0 ? incidents : inheritedIncidents;
+
+  // Determine clear movement category (strictly preventing "first assessed" + "retained" contradiction)
+  const isEditionCorrection = Boolean(selectedPub.supersedesPublicationId);
+  const editionRevisionNote = (selectedPub.revisionNote || '').trim();
+  const rawDirLower = (currentView.rawDirection || '').toLowerCase();
+  let movementCategory: DcmStateMovementCategory;
+
+  if (currentView.classification === 'Insufficient evidence' || currentView.isClassificationUnavailable) {
+    movementCategory = 'insufficient-evidence';
+  } else if (isEditionCorrection && !classificationChangedFromPrevious) {
+    movementCategory = 'correction';
+  } else if (
+    !previousView ||
+    previousView.classification === 'Insufficient evidence' ||
+    previousView.isClassificationUnavailable ||
+    (rawDirLower === 'newly-classified' && !currentView.carriedForward)
+  ) {
+    movementCategory = 'first-assessment';
+  } else if (classificationChangedFromPrevious) {
+    movementCategory = 'colour-change';
+  } else if (hasNewEvidenceInEdition) {
+    movementCategory = 'new-evidence-no-change';
+  } else {
+    movementCategory = 'carried-forward';
+  }
 
   // E. Historical Information (all published editions newest-first, preserving each edition's own original evidence)
   const historicalEditions: HistoricalStateEditionEntry[] = [...(allPublishedSortedAsc || [])]
@@ -909,9 +1221,19 @@ export function resolveStateAssessmentPanelData(params: {
     classificationChangedFromPrevious,
     approvedChangeOrRetentionReason: approvedReason,
     hasApprovedChangeOrRetentionReason,
+    movementCategory,
+    isEditionCorrection,
+    editionRevisionNote,
     supportingEvidence,
+    hasNewEvidenceInEdition,
+    inheritedSupportingEvidence,
+    effectiveSupportingEvidence,
+    underlyingAssessmentDateLabel,
+    underlyingPublicationId,
     institutionalResponse,
     incidents,
+    inheritedIncidents,
+    effectiveIncidents,
     historicalEditions
   };
 }

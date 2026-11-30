@@ -25,15 +25,21 @@ import {
 import { useCMS } from '../context/CMSContext';
 import { auth } from '../lib/firebase';
 import {
+  DCM_DEVELOPMENT_TYPES,
   DCM_EVIDENCE_VERIFICATION_STATUSES,
+  DCM_MONITORING_DOMAINS,
+  DCM_TARIFF_RECORD_TYPES,
   DcmEvidenceRecord,
   DcmEvidenceVerificationStatus,
   DcmEvidenceVisibility,
   DcmIncidentDevelopment,
+  DcmIncidentDevelopmentType,
   DcmIncidentRecord,
+  DcmMonitoringDomain,
   DcmPrivateNoteRecord,
   DcmRecordPublishStatus,
   DcmSourceReference,
+  DcmTariffRecordType,
   NIGERIA_37_JURISDICTIONS
 } from '../types/dcm';
 import { INITIAL_DCM_PUBLICATIONS } from '../data/dcmInitialData';
@@ -267,6 +273,8 @@ export const DcmEvidenceCmsManager: React.FC<DcmEvidenceCmsManagerProps> = ({ mo
     const newId = generateUniqueRecordId('ev', meta.code, dcmEvidence.map((e) => e.id));
     const latestPubId = publishedEditions[0]?.id;
 
+    const todayIso = new Date().toISOString().slice(0, 10);
+
     setEditingEvidence({
       id: newId,
       stateCode: meta.code,
@@ -276,7 +284,12 @@ export const DcmEvidenceCmsManager: React.FC<DcmEvidenceCmsManagerProps> = ({ mo
       title: '',
       publicDescription: '',
       sourceName: '',
-      sourcePublicationDate: new Date().toISOString().slice(0, 10),
+      sourcePublicationDate: todayIso,
+      eventDate: '',
+      aeoReviewDate: todayIso,
+      monitoringDomain: undefined,
+      practicalEffect: '',
+      tariffRecord: undefined,
       sourceUrl: '',
       documentReference: '',
       verificationStatus: 'Verified by Research',
@@ -302,6 +315,7 @@ export const DcmEvidenceCmsManager: React.FC<DcmEvidenceCmsManagerProps> = ({ mo
     setEditingEvidence({
       ...ev,
       linkedPublicationIds: Array.isArray(ev.linkedPublicationIds) ? [...ev.linkedPublicationIds] : [],
+      tariffRecord: ev.tariffRecord ? { ...ev.tariffRecord } : undefined,
       institutionalResponse: ev.institutionalResponse
         ? { ...ev.institutionalResponse }
         : {
@@ -345,6 +359,19 @@ export const DcmEvidenceCmsManager: React.FC<DcmEvidenceCmsManagerProps> = ({ mo
       resp && (resp.requested || resp.received || (resp.publicSummary || '').trim() || (resp.respondentName || '').trim())
     );
 
+    const tr = editingEvidence.tariffRecord;
+    const cleanedTariffRecord = tr
+      ? {
+          recordType: tr.recordType,
+          authority: (tr.authority || '').trim(),
+          transactionDate: (tr.transactionDate || '').trim(),
+          category: (tr.category || '').trim(),
+          amountOrTerms: (tr.amountOrTerms || '').trim() || undefined,
+          comparableTransaction: (tr.comparableTransaction || '').trim() || undefined,
+          practicalEffect: (tr.practicalEffect || '').trim()
+        }
+      : undefined;
+
     const candidate: DcmEvidenceRecord = {
       id: (editingEvidence.id || '').trim(),
       stateCode: editingEvidence.stateCode || '',
@@ -357,6 +384,11 @@ export const DcmEvidenceCmsManager: React.FC<DcmEvidenceCmsManagerProps> = ({ mo
       publicDescription: (editingEvidence.publicDescription || '').trim(),
       sourceName: (editingEvidence.sourceName || '').trim(),
       sourcePublicationDate: (editingEvidence.sourcePublicationDate || '').trim(),
+      eventDate: (editingEvidence.eventDate || '').trim() || undefined,
+      aeoReviewDate: (editingEvidence.aeoReviewDate || '').trim() || undefined,
+      monitoringDomain: editingEvidence.monitoringDomain || undefined,
+      practicalEffect: (editingEvidence.practicalEffect || '').trim() || undefined,
+      tariffRecord: cleanedTariffRecord,
       sourceUrl: (editingEvidence.sourceUrl || '').trim() || undefined,
       documentReference: (editingEvidence.documentReference || '').trim() || undefined,
       verificationStatus:
@@ -560,6 +592,8 @@ export const DcmEvidenceCmsManager: React.FC<DcmEvidenceCmsManagerProps> = ({ mo
       summary: (editingIncident.summary || '').trim(),
       researchStatusLabel: (editingIncident.researchStatusLabel || '').trim(),
       firstReportedDate: (editingIncident.firstReportedDate || '').trim(),
+      monitoringDomain: editingIncident.monitoringDomain || undefined,
+      practicalEffect: (editingIncident.practicalEffect || '').trim() || undefined,
       linkedPublicationIds: Array.isArray(editingIncident.linkedPublicationIds)
         ? editingIncident.linkedPublicationIds
         : [],
@@ -700,6 +734,7 @@ export const DcmEvidenceCmsManager: React.FC<DcmEvidenceCmsManagerProps> = ({ mo
       title: (editingDev.title || '').trim(),
       approvedDescription: (editingDev.approvedDescription || '').trim(),
       researchStatusLabel: (editingDev.researchStatusLabel || '').trim(),
+      developmentType: editingDev.developmentType || undefined,
       isRemedyOrFollowUp: Boolean(editingDev.isRemedyOrFollowUp),
       sourceReferences: cleanedSources,
       linkedPublicationIds: Array.isArray(editingDev.linkedPublicationIds)
@@ -1137,20 +1172,298 @@ export const DcmEvidenceCmsManager: React.FC<DcmEvidenceCmsManagerProps> = ({ mo
 
                 <div>
                   <label className="block font-mono font-bold uppercase text-[11px] text-slate-700 mb-1">
-                    Source Publication Date (YYYY-MM-DD) *
+                    AEO Monitoring Domain (5 Canonical Domains)
                   </label>
-                  <input
-                    type="date"
+                  <select
                     disabled={isEvidenceReadOnly}
-                    value={editingEvidence.sourcePublicationDate || ''}
+                    value={editingEvidence.monitoringDomain || ''}
                     onChange={(e) =>
                       setEditingEvidence({
                         ...editingEvidence,
-                        sourcePublicationDate: e.target.value
+                        monitoringDomain: (e.target.value || undefined) as DcmMonitoringDomain | undefined
                       })
                     }
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white disabled:bg-slate-100"
+                  >
+                    <option value="">Select monitoring domain (optional)...</option>
+                    {DCM_MONITORING_DOMAINS.map((domain) => (
+                      <option key={domain} value={domain}>
+                        {domain}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* Three distinct dates: Event date, Source date, AEO review date */}
+                <div className="md:col-span-2 grid grid-cols-1 sm:grid-cols-3 gap-4 bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+                  <div>
+                    <label className="block font-mono font-bold uppercase text-[11px] text-slate-700 mb-1">
+                      Event Date (YYYY-MM-DD)
+                    </label>
+                    <input
+                      type="date"
+                      disabled={isEvidenceReadOnly}
+                      value={editingEvidence.eventDate || ''}
+                      onChange={(e) =>
+                        setEditingEvidence({
+                          ...editingEvidence,
+                          eventDate: e.target.value
+                        })
+                      }
+                      className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white disabled:bg-slate-100"
+                    />
+                    <span className="text-[10px] text-slate-500">When the incident or action occurred</span>
+                  </div>
+                  <div>
+                    <label className="block font-mono font-bold uppercase text-[11px] text-slate-700 mb-1">
+                      Source Publication Date *
+                    </label>
+                    <input
+                      type="date"
+                      disabled={isEvidenceReadOnly}
+                      value={editingEvidence.sourcePublicationDate || ''}
+                      onChange={(e) =>
+                        setEditingEvidence({
+                          ...editingEvidence,
+                          sourcePublicationDate: e.target.value
+                        })
+                      }
+                      className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white disabled:bg-slate-100"
+                    />
+                    <span className="text-[10px] text-slate-500">Date of the published source / document</span>
+                  </div>
+                  <div>
+                    <label className="block font-mono font-bold uppercase text-[11px] text-slate-700 mb-1">
+                      AEO Review Date (YYYY-MM-DD)
+                    </label>
+                    <input
+                      type="date"
+                      disabled={isEvidenceReadOnly}
+                      value={editingEvidence.aeoReviewDate || ''}
+                      onChange={(e) =>
+                        setEditingEvidence({
+                          ...editingEvidence,
+                          aeoReviewDate: e.target.value
+                        })
+                      }
+                      className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white disabled:bg-slate-100"
+                    />
+                    <span className="text-[10px] text-slate-500">Date AEO desk reviewed this source</span>
+                  </div>
+                </div>
+
+                <div className="md:col-span-2">
+                  <label className="block font-mono font-bold uppercase text-[11px] text-slate-700 mb-1">
+                    Practical Effect on Political Participation (Optional)
+                  </label>
+                  <textarea
+                    rows={2}
+                    disabled={isEvidenceReadOnly}
+                    value={editingEvidence.practicalEffect || ''}
+                    onChange={(e) =>
+                      setEditingEvidence({ ...editingEvidence, practicalEffect: e.target.value })
+                    }
+                    placeholder="How did this event affect parties' or candidates' ability to organise, move, speak, assemble, or campaign?"
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg disabled:bg-slate-100"
                   />
+                </div>
+
+                {/* Optional Structured Billboard / Venue Cost & Tariff Record (Anambra / Abia / Enugu pattern) */}
+                <div className="md:col-span-2 bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
+                  <label className="flex items-start gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      disabled={isEvidenceReadOnly}
+                      checked={Boolean(editingEvidence.tariffRecord)}
+                      onChange={(e) => {
+                        if (e.target.checked) {
+                          setEditingEvidence({
+                            ...editingEvidence,
+                            monitoringDomain:
+                              editingEvidence.monitoringDomain || 'Administrative & regulatory neutrality',
+                            tariffRecord: {
+                              recordType: 'Published tariff',
+                              authority: '',
+                              transactionDate:
+                                editingEvidence.eventDate ||
+                                editingEvidence.sourcePublicationDate ||
+                                new Date().toISOString().slice(0, 10),
+                              category: 'Billboard / Outdoor signage',
+                              amountOrTerms: '',
+                              comparableTransaction: '',
+                              practicalEffect: ''
+                            }
+                          });
+                        } else {
+                          setEditingEvidence({ ...editingEvidence, tariffRecord: undefined });
+                        }
+                      }}
+                      className="mt-0.5 rounded"
+                    />
+                    <div>
+                      <span className="font-mono font-bold uppercase text-[11px] text-slate-800 block">
+                        Attach Structured Billboard / Venue Cost Record (Tariff vs Invoice / Payment / Waiver / Refusal)
+                      </span>
+                      <span className="text-[11px] text-slate-600 block mt-0.5">
+                        Note: A fee published in one state and a different fee in another do not, by themselves, establish discriminatory treatment within either state. Record within-state comparables where documented.
+                      </span>
+                    </div>
+                  </label>
+
+                  {editingEvidence.tariffRecord && (
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 border-t border-slate-200">
+                      <div>
+                        <label className="block font-mono font-bold uppercase text-[10px] text-slate-600 mb-1">
+                          Record Type *
+                        </label>
+                        <select
+                          disabled={isEvidenceReadOnly}
+                          value={editingEvidence.tariffRecord.recordType}
+                          onChange={(e) =>
+                            setEditingEvidence({
+                              ...editingEvidence,
+                              tariffRecord: {
+                                ...editingEvidence.tariffRecord!,
+                                recordType: e.target.value as DcmTariffRecordType
+                              }
+                            })
+                          }
+                          className="w-full px-2.5 py-2 border border-slate-300 rounded-lg bg-white disabled:bg-slate-100"
+                        >
+                          {DCM_TARIFF_RECORD_TYPES.map((rt) => (
+                            <option key={rt} value={rt}>
+                              {rt}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block font-mono font-bold uppercase text-[10px] text-slate-600 mb-1">
+                          Authority / Agency *
+                        </label>
+                        <input
+                          type="text"
+                          disabled={isEvidenceReadOnly}
+                          value={editingEvidence.tariffRecord.authority}
+                          onChange={(e) =>
+                            setEditingEvidence({
+                              ...editingEvidence,
+                              tariffRecord: {
+                                ...editingEvidence.tariffRecord!,
+                                authority: e.target.value
+                              }
+                            })
+                          }
+                          placeholder="e.g. ANSAA / ABSSAA / ENSPAA / Stadium Authority"
+                          className="w-full px-2.5 py-2 border border-slate-300 rounded-lg bg-white disabled:bg-slate-100"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-mono font-bold uppercase text-[10px] text-slate-600 mb-1">
+                          Transaction / Notice Date *
+                        </label>
+                        <input
+                          type="date"
+                          disabled={isEvidenceReadOnly}
+                          value={editingEvidence.tariffRecord.transactionDate}
+                          onChange={(e) =>
+                            setEditingEvidence({
+                              ...editingEvidence,
+                              tariffRecord: {
+                                ...editingEvidence.tariffRecord!,
+                                transactionDate: e.target.value
+                              }
+                            })
+                          }
+                          className="w-full px-2.5 py-2 border border-slate-300 rounded-lg bg-white disabled:bg-slate-100"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-mono font-bold uppercase text-[10px] text-slate-600 mb-1">
+                          Category *
+                        </label>
+                        <input
+                          type="text"
+                          disabled={isEvidenceReadOnly}
+                          value={editingEvidence.tariffRecord.category}
+                          onChange={(e) =>
+                            setEditingEvidence({
+                              ...editingEvidence,
+                              tariffRecord: {
+                                ...editingEvidence.tariffRecord!,
+                                category: e.target.value
+                              }
+                            })
+                          }
+                          placeholder="e.g. Billboard / Public stadium / Rally permit"
+                          className="w-full px-2.5 py-2 border border-slate-300 rounded-lg bg-white disabled:bg-slate-100"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-mono font-bold uppercase text-[10px] text-slate-600 mb-1">
+                          Amount / Terms (Optional)
+                        </label>
+                        <input
+                          type="text"
+                          disabled={isEvidenceReadOnly}
+                          value={editingEvidence.tariffRecord.amountOrTerms || ''}
+                          onChange={(e) =>
+                            setEditingEvidence({
+                              ...editingEvidence,
+                              tariffRecord: {
+                                ...editingEvidence.tariffRecord!,
+                                amountOrTerms: e.target.value
+                              }
+                            })
+                          }
+                          placeholder="e.g. NGN 5,000,000 campaign signage fee"
+                          className="w-full px-2.5 py-2 border border-slate-300 rounded-lg bg-white disabled:bg-slate-100"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-mono font-bold uppercase text-[10px] text-slate-600 mb-1">
+                          Within-State Comparable Transaction (Optional)
+                        </label>
+                        <input
+                          type="text"
+                          disabled={isEvidenceReadOnly}
+                          value={editingEvidence.tariffRecord.comparableTransaction || ''}
+                          onChange={(e) =>
+                            setEditingEvidence({
+                              ...editingEvidence,
+                              tariffRecord: {
+                                ...editingEvidence.tariffRecord!,
+                                comparableTransaction: e.target.value
+                              }
+                            })
+                          }
+                          placeholder="e.g. Ruling party invoice/waiver in the same state"
+                          className="w-full px-2.5 py-2 border border-slate-300 rounded-lg bg-white disabled:bg-slate-100"
+                        />
+                      </div>
+                      <div className="md:col-span-3">
+                        <label className="block font-mono font-bold uppercase text-[10px] text-slate-600 mb-1">
+                          Practical Effect of Fee / Refusal / Waiver *
+                        </label>
+                        <input
+                          type="text"
+                          disabled={isEvidenceReadOnly}
+                          value={editingEvidence.tariffRecord.practicalEffect}
+                          onChange={(e) =>
+                            setEditingEvidence({
+                              ...editingEvidence,
+                              tariffRecord: {
+                                ...editingEvidence.tariffRecord!,
+                                practicalEffect: e.target.value
+                              }
+                            })
+                          }
+                          placeholder="e.g. Opposition billboards removed pending payment while comparable installations remained."
+                          className="w-full px-2.5 py-2 border border-slate-300 rounded-lg bg-white disabled:bg-slate-100"
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <div>
@@ -1810,9 +2123,9 @@ export const DcmEvidenceCmsManager: React.FC<DcmEvidenceCmsManagerProps> = ({ mo
                   </select>
                 </div>
 
-                <div className="md:col-span-3">
+                <div className="md:col-span-2">
                   <label className="block font-mono font-bold uppercase text-[11px] text-slate-700 mb-1">
-                    Development Title * (e.g. &ldquo;Venue access denied&rdquo;, &ldquo;Approval restored&rdquo;, &ldquo;Rally held&rdquo;)
+                    Development Title * (e.g. &ldquo;Convoy obstructed&rdquo;, &ldquo;Police command statement&rdquo;, &ldquo;Subsequent access confirmed&rdquo;)
                   </label>
                   <input
                     type="text"
@@ -1821,6 +2134,33 @@ export const DcmEvidenceCmsManager: React.FC<DcmEvidenceCmsManagerProps> = ({ mo
                     onChange={(e) => setEditingDev({ ...editingDev, title: e.target.value })}
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg disabled:bg-slate-100"
                   />
+                </div>
+
+                <div>
+                  <label className="block font-mono font-bold uppercase text-[11px] text-slate-700 mb-1">
+                    Sequence Role (Benue Pattern)
+                  </label>
+                  <select
+                    disabled={isDevReadOnly}
+                    value={editingDev.developmentType || ''}
+                    onChange={(e) => {
+                      const val = (e.target.value || undefined) as DcmIncidentDevelopmentType | undefined;
+                      setEditingDev({
+                        ...editingDev,
+                        developmentType: val,
+                        isRemedyOrFollowUp:
+                          val === 'Subsequent access / remedy' ? true : editingDev.isRemedyOrFollowUp
+                      });
+                    }}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white disabled:bg-slate-100"
+                  >
+                    <option value="">Select chronological role (optional)...</option>
+                    {DCM_DEVELOPMENT_TYPES.map((dt) => (
+                      <option key={dt} value={dt}>
+                        {dt}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
                 <div className="md:col-span-3">
@@ -2152,6 +2492,46 @@ export const DcmEvidenceCmsManager: React.FC<DcmEvidenceCmsManagerProps> = ({ mo
                     <option value="private">Private (Admin-only)</option>
                     <option value="public">Public (Eligible once Published)</option>
                   </select>
+                </div>
+
+                <div>
+                  <label className="block font-mono font-bold uppercase text-[11px] text-slate-700 mb-1">
+                    AEO Monitoring Domain
+                  </label>
+                  <select
+                    disabled={isIncidentReadOnly}
+                    value={editingIncident.monitoringDomain || ''}
+                    onChange={(e) =>
+                      setEditingIncident({
+                        ...editingIncident,
+                        monitoringDomain: (e.target.value || undefined) as DcmMonitoringDomain | undefined
+                      })
+                    }
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white disabled:bg-slate-100"
+                  >
+                    <option value="">Select monitoring domain (optional)...</option>
+                    {DCM_MONITORING_DOMAINS.map((domain) => (
+                      <option key={domain} value={domain}>
+                        {domain}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="md:col-span-2">
+                  <label className="block font-mono font-bold uppercase text-[11px] text-slate-700 mb-1">
+                    Practical Effect on Political Participation (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    disabled={isIncidentReadOnly}
+                    value={editingIncident.practicalEffect || ''}
+                    onChange={(e) =>
+                      setEditingIncident({ ...editingIncident, practicalEffect: e.target.value })
+                    }
+                    placeholder="e.g. Candidate convoy delayed; subsequent assembly proceeded under police escort."
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg disabled:bg-slate-100"
+                  />
                 </div>
               </div>
 

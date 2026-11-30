@@ -177,6 +177,7 @@
         "summary": { "type": "string", "maxLength": 10000 },
         "changesSummary": { "type": "string", "maxLength": 10000 },
         "supportingDocumentUrl": { "type": "string", "maxLength": 500 },
+        "featuredDevelopments": { "type": "array", "maxItems": 3 },
         "classifications": { "type": "object" },
         "createdAt": { "type": "integer" },
         "updatedAt": { "type": "integer" },
@@ -223,6 +224,20 @@
         "publicDescription": { "type": "string", "maxLength": 5000 },
         "sourceName": { "type": "string", "maxLength": 200 },
         "sourcePublicationDate": { "type": "string", "maxLength": 10 },
+        "eventDate": { "type": "string", "maxLength": 10 },
+        "aeoReviewDate": { "type": "string", "maxLength": 10 },
+        "monitoringDomain": {
+          "type": "string",
+          "enum": [
+            "Political space (association & movement)",
+            "Freedom of speech & expression",
+            "Administrative & regulatory neutrality",
+            "Security neutrality",
+            "Political intimidation & violence"
+          ]
+        },
+        "practicalEffect": { "type": "string", "maxLength": 2000 },
+        "tariffRecord": { "type": "object" },
         "sourceUrl": { "type": "string", "maxLength": 2048 },
         "documentReference": { "type": "string", "maxLength": 500 },
         "verificationStatus": {
@@ -280,6 +295,17 @@
         "summary": { "type": "string", "maxLength": 5000 },
         "researchStatusLabel": { "type": "string", "maxLength": 120 },
         "firstReportedDate": { "type": "string", "maxLength": 10 },
+        "monitoringDomain": {
+          "type": "string",
+          "enum": [
+            "Political space (association & movement)",
+            "Freedom of speech & expression",
+            "Administrative & regulatory neutrality",
+            "Security neutrality",
+            "Political intimidation & violence"
+          ]
+        },
+        "practicalEffect": { "type": "string", "maxLength": 2000 },
         "linkedPublicationIds": { "type": "array" },
         "visibility": { "type": "string", "enum": ["public", "private"] },
         "status": { "type": "string", "enum": ["draft", "approved", "published"] },
@@ -321,6 +347,15 @@
         "title": { "type": "string", "maxLength": 240 },
         "approvedDescription": { "type": "string", "maxLength": 5000 },
         "researchStatusLabel": { "type": "string", "maxLength": 120 },
+        "developmentType": {
+          "type": "string",
+          "enum": [
+            "Initial incident",
+            "Institutional / police response",
+            "Subsequent access / remedy",
+            "Editorial update"
+          ]
+        },
         "isRemedyOrFollowUp": { "type": "boolean" },
         "sourceReferences": { "type": "array" },
         "linkedEvidenceIds": { "type": "array" },
@@ -433,6 +468,51 @@
         "createdByUid",
         "updatedByUid"
       ]
+    },
+    "dcmWeeklyBrief": {
+      "title": "DcmWeeklyBrief",
+      "description": "Separate weekly analytical brief synthesizing approved daily DCM records, cross-state patterns, and institutional remedies (publicly readable only when published)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 240 },
+        "reportingStartDate": { "type": "string", "maxLength": 10 },
+        "reportingEndDate": { "type": "string", "maxLength": 10 },
+        "reportingWeekLabel": { "type": "string", "maxLength": 120 },
+        "publicationDate": { "type": "string", "maxLength": 80 },
+        "summary": { "type": "string", "maxLength": 10000 },
+        "keyPatterns": { "type": "string", "maxLength": 12000 },
+        "crossStateComparison": { "type": "string", "maxLength": 12000 },
+        "remediesAndResponses": { "type": "string", "maxLength": 10000 },
+        "linkedPublicationIds": { "type": "array" },
+        "highlightedStateCodes": { "type": "array" },
+        "methodologyVersion": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["draft", "approved", "published"] },
+        "approvalRecord": { "type": "object" },
+        "publishedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "integer" },
+        "updatedAt": { "type": "integer" },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "updatedByUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": [
+        "id",
+        "title",
+        "reportingStartDate",
+        "reportingEndDate",
+        "reportingWeekLabel",
+        "publicationDate",
+        "summary",
+        "keyPatterns",
+        "linkedPublicationIds",
+        "highlightedStateCodes",
+        "methodologyVersion",
+        "status",
+        "createdAt",
+        "updatedAt",
+        "createdByUid",
+        "updatedByUid"
+      ]
     }
   },
   "firestore": {
@@ -475,6 +555,10 @@
     "/dcm_editorial_handovers/{handoverId}": {
       "schema": "dcmEditorialHandover",
       "description": "Admin-only audit trail of editorial handovers generated from published DCM records for the daily newsletter and ClearPath"
+    },
+    "/dcm_weekly_briefs/{briefId}": {
+      "schema": "dcmWeeklyBrief",
+      "description": "Separate weekly analytical brief publications synthesizing approved daily DCM records (drafts admin-only; published publicly readable)"
     },
     "/reports/{reportId}": {
       "schema": "cmsDocument",

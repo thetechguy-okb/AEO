@@ -33,6 +33,8 @@ import PastElectionsArchive from './components/PastElectionsArchive';
 import { DemocraticCompetitivenessMap } from './components/DemocraticCompetitivenessMap';
 import { DemocraticCompetitivenessMapNative } from './components/DemocraticCompetitivenessMapNative';
 import DcmPreview from './components/DcmPreview';
+import DcmWeeklyBriefPage from './components/DcmWeeklyBriefPage';
+import DcmBroadcastMapView from './components/DcmBroadcastMapView';
 import ApeaPage from './components/ApeaPage';
 
 export default function App() {
@@ -115,10 +117,39 @@ export default function App() {
     );
   }
 
+  // Clean full-viewport broadcast view for Electoral Matters on ClearPath (no site chrome)
+  if (
+    path === '/democratic-competitiveness-map/broadcast' ||
+    path === '/dcm/broadcast'
+  ) {
+    return (
+      <CMSProvider>
+        <SEO
+          title="Broadcast Map View | Democratic Competitiveness Map | AEO"
+          description="Broadcast-ready map view of the Athena Election Observatory Democratic Competitiveness Map for Electoral Matters on ClearPath."
+          canonicalPath="/democratic-competitiveness-map/broadcast"
+        />
+        <DcmBroadcastMapView />
+      </CMSProvider>
+    );
+  }
+
   let content = null;
   let seo = null;
 
   if (
+    path === '/democratic-competitiveness-map/weekly-brief' ||
+    path === '/dcm/weekly-brief'
+  ) {
+    seo = (
+      <SEO
+        title="Weekly Analytical Brief | Democratic Competitiveness Map | Athena Election Observatory"
+        description="Weekly cross-state synthesis, institutional remedies, and patterns drawn from AEO's approved daily Democratic Competitiveness Map records."
+        canonicalPath="/democratic-competitiveness-map/weekly-brief"
+      />
+    );
+    content = <DcmWeeklyBriefPage />;
+  } else if (
     path === '/democratic-competitiveness-map' ||
     path === '/publications/democratic-competitiveness-map' ||
     path === '/dcm' ||

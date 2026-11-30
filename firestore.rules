@@ -139,6 +139,7 @@ service cloud.firestore {
             'summary',
             'changesSummary',
             'supportingDocumentUrl',
+            'featuredDevelopments',
             'classifications',
             'createdAt',
             'updatedAt',
@@ -160,6 +161,7 @@ service cloud.firestore {
           && data.status in ['draft', 'approved', 'published']
           && data.isLatest is bool
           && data.summary is string && data.summary.size() <= 10000
+          && (!('featuredDevelopments' in data) || (data.featuredDevelopments is list && data.featuredDevelopments.size() <= 3))
           && data.classifications is map && data.classifications.size() == 37
           && data.createdAt is int && data.updatedAt is int
           && data.createdByUid is string && data.createdByUid.size() <= 128
@@ -185,6 +187,37 @@ service cloud.firestore {
     // Stage 3 validators for scalable Public Evidence, Incident History & Private Notes
     function isSafeExternalUrl(url) {
       return url is string && url.size() <= 2048 && url.matches('^https?://[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}.*$');
+    }
+
+    function isValidDcmMonitoringDomain(domain) {
+      return domain is string && domain in [
+        'Political space (association & movement)',
+        'Freedom of speech & expression',
+        'Administrative & regulatory neutrality',
+        'Security neutrality',
+        'Political intimidation & violence'
+      ];
+    }
+
+    function isValidDcmTariffRecord(tr) {
+      return tr is map
+          && tr.keys().hasAll(['recordType', 'authority', 'transactionDate', 'category', 'practicalEffect'])
+          && tr.keys().hasOnly([
+            'recordType',
+            'authority',
+            'transactionDate',
+            'category',
+            'amountOrTerms',
+            'comparableTransaction',
+            'practicalEffect'
+          ])
+          && tr.recordType in ['Published tariff', 'Invoice', 'Payment', 'Waiver', 'Refusal']
+          && tr.authority is string && tr.authority.size() >= 2 && tr.authority.size() <= 200
+          && tr.transactionDate is string && tr.transactionDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+          && tr.category is string && tr.category.size() >= 2 && tr.category.size() <= 120
+          && (!('amountOrTerms' in tr) || (tr.amountOrTerms is string && tr.amountOrTerms.size() <= 240))
+          && (!('comparableTransaction' in tr) || (tr.comparableTransaction is string && tr.comparableTransaction.size() <= 500))
+          && tr.practicalEffect is string && tr.practicalEffect.size() >= 5 && tr.practicalEffect.size() <= 1000;
     }
 
     function isValidDcmEvidence(data) {
@@ -216,6 +249,11 @@ service cloud.firestore {
             'publicDescription',
             'sourceName',
             'sourcePublicationDate',
+            'eventDate',
+            'aeoReviewDate',
+            'monitoringDomain',
+            'practicalEffect',
+            'tariffRecord',
             'sourceUrl',
             'documentReference',
             'verificationStatus',
@@ -240,6 +278,11 @@ service cloud.firestore {
           && data.publicDescription is string && data.publicDescription.size() >= 10 && data.publicDescription.size() <= 5000
           && data.sourceName is string && data.sourceName.size() >= 2 && data.sourceName.size() <= 200
           && data.sourcePublicationDate is string && data.sourcePublicationDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+          && (!('eventDate' in data) || (data.eventDate is string && data.eventDate.matches('^\\d{4}-\\d{2}-\\d{2}$')))
+          && (!('aeoReviewDate' in data) || (data.aeoReviewDate is string && data.aeoReviewDate.matches('^\\d{4}-\\d{2}-\\d{2}$')))
+          && (!('monitoringDomain' in data) || isValidDcmMonitoringDomain(data.monitoringDomain))
+          && (!('practicalEffect' in data) || (data.practicalEffect is string && data.practicalEffect.size() <= 2000))
+          && (!('tariffRecord' in data) || isValidDcmTariffRecord(data.tariffRecord))
           && (!('sourceUrl' in data) || data.sourceUrl == '' || isSafeExternalUrl(data.sourceUrl))
           && (!('documentReference' in data) || (data.documentReference is string && data.documentReference.size() <= 500))
           && (!('incidentId' in data) || (data.incidentId is string && data.incidentId.size() <= 128))
@@ -301,6 +344,8 @@ service cloud.firestore {
             'summary',
             'researchStatusLabel',
             'firstReportedDate',
+            'monitoringDomain',
+            'practicalEffect',
             'linkedPublicationIds',
             'visibility',
             'status',
@@ -319,6 +364,8 @@ service cloud.firestore {
           && data.summary is string && data.summary.size() >= 10 && data.summary.size() <= 5000
           && data.researchStatusLabel is string && data.researchStatusLabel.size() >= 2 && data.researchStatusLabel.size() <= 120
           && data.firstReportedDate is string && data.firstReportedDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+          && (!('monitoringDomain' in data) || isValidDcmMonitoringDomain(data.monitoringDomain))
+          && (!('practicalEffect' in data) || (data.practicalEffect is string && data.practicalEffect.size() <= 2000))
           && data.linkedPublicationIds is list && data.linkedPublicationIds.size() <= 200
           && data.visibility in ['public', 'private']
           && data.status in ['draft', 'approved', 'published']
@@ -362,6 +409,7 @@ service cloud.firestore {
             'title',
             'approvedDescription',
             'researchStatusLabel',
+            'developmentType',
             'isRemedyOrFollowUp',
             'sourceReferences',
             'linkedEvidenceIds',
@@ -383,6 +431,7 @@ service cloud.firestore {
           && data.title is string && data.title.size() >= 3 && data.title.size() <= 240
           && data.approvedDescription is string && data.approvedDescription.size() >= 10 && data.approvedDescription.size() <= 5000
           && data.researchStatusLabel is string && data.researchStatusLabel.size() >= 2 && data.researchStatusLabel.size() <= 120
+          && (!('developmentType' in data) || data.developmentType in ['Initial incident', 'Institutional / police response', 'Subsequent access / remedy', 'Editorial update'])
           && (!('isRemedyOrFollowUp' in data) || data.isRemedyOrFollowUp is bool)
           && data.sourceReferences is list && data.sourceReferences.size() <= 25
           && (!('linkedEvidenceIds' in data) || (data.linkedEvidenceIds is list && data.linkedEvidenceIds.size() <= 50))
@@ -511,6 +560,78 @@ service cloud.firestore {
           && data.updatedByUid is string && data.updatedByUid.size() <= 128;
     }
 
+    function isValidDcmWeeklyBrief(data) {
+      return data.keys().hasAll([
+            'id',
+            'title',
+            'reportingStartDate',
+            'reportingEndDate',
+            'reportingWeekLabel',
+            'publicationDate',
+            'summary',
+            'keyPatterns',
+            'linkedPublicationIds',
+            'highlightedStateCodes',
+            'methodologyVersion',
+            'status',
+            'createdAt',
+            'updatedAt',
+            'createdByUid',
+            'updatedByUid'
+          ])
+          && data.keys().hasOnly([
+            'id',
+            'title',
+            'reportingStartDate',
+            'reportingEndDate',
+            'reportingWeekLabel',
+            'publicationDate',
+            'summary',
+            'keyPatterns',
+            'crossStateComparison',
+            'remediesAndResponses',
+            'linkedPublicationIds',
+            'highlightedStateCodes',
+            'methodologyVersion',
+            'status',
+            'approvalRecord',
+            'publishedAt',
+            'createdAt',
+            'updatedAt',
+            'createdByUid',
+            'updatedByUid'
+          ])
+          && data.title is string && data.title.size() >= 5 && data.title.size() <= 240
+          && data.reportingStartDate is string && data.reportingStartDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+          && data.reportingEndDate is string && data.reportingEndDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+          && data.reportingWeekLabel is string && data.reportingWeekLabel.size() <= 120
+          && data.publicationDate is string && data.publicationDate.size() <= 80
+          && data.summary is string && data.summary.size() <= 10000
+          && data.keyPatterns is string && data.keyPatterns.size() <= 12000
+          && (!('crossStateComparison' in data) || (data.crossStateComparison is string && data.crossStateComparison.size() <= 12000))
+          && (!('remediesAndResponses' in data) || (data.remediesAndResponses is string && data.remediesAndResponses.size() <= 10000))
+          && data.linkedPublicationIds is list && data.linkedPublicationIds.size() <= 60
+          && data.highlightedStateCodes is list && data.highlightedStateCodes.size() <= 37
+          && data.methodologyVersion is string && data.methodologyVersion.size() <= 64
+          && data.status in ['draft', 'approved', 'published']
+          && data.createdAt is int && data.updatedAt is int
+          && data.createdByUid is string && data.createdByUid.size() <= 128
+          && data.updatedByUid is string && data.updatedByUid.size() <= 128
+          && (
+            data.status == 'draft' ||
+            (
+              data.summary.size() >= 20 &&
+              data.keyPatterns.size() >= 20 &&
+              'approvalRecord' in data &&
+              isValidDcmDailyApproval(data.approvalRecord)
+            )
+          )
+          && (
+            data.status != 'published' ||
+            ('publishedAt' in data && data.publishedAt is string && data.publishedAt.size() >= 10 && data.publishedAt.size() <= 64)
+          );
+    }
+
     // Connection health check document
     match /test/{docId} {
       allow read: if true;
@@ -531,10 +652,9 @@ service cloud.firestore {
                     && incoming().createdByUid == request.auth.uid
                     && incoming().updatedByUid == request.auth.uid;
 
-      // Only authorised admins may update non-published records; published records are immutable
+      // Only authorised admins may update daily records (including editing published editions)
       allow update: if isAuthorizedAdmin()
                     && isValidId(publicationId)
-                    && existing().status != 'published'
                     && isValidDcmDailyPublication(incoming())
                     && incoming().id == existing().id
                     && incoming().createdAt == existing().createdAt
@@ -695,6 +815,30 @@ service cloud.firestore {
 
       // Never delete editorial handover audit records (mark handoverStatus = 'archived' instead)
       allow delete: if false;
+    }
+
+    // Stage 3 (Redesign): Separate Weekly Analytical Briefs (drafts/approved admin-only; published publicly readable)
+    match /dcm_weekly_briefs/{briefId} {
+      allow get: if isValidId(briefId) && (isAuthorizedAdmin() || (resource != null && existing().status == 'published'));
+      allow list: if isAuthorizedAdmin() || resource.data.status == 'published';
+
+      allow create: if isAuthorizedAdmin()
+                    && isValidId(briefId)
+                    && isValidDcmWeeklyBrief(incoming())
+                    && incoming().id == briefId
+                    && incoming().createdByUid == request.auth.uid
+                    && incoming().updatedByUid == request.auth.uid;
+
+      allow update: if isAuthorizedAdmin()
+                    && isValidId(briefId)
+                    && isValidDcmWeeklyBrief(incoming())
+                    && incoming().id == existing().id
+                    && incoming().createdAt == existing().createdAt
+                    && incoming().createdByUid == existing().createdByUid
+                    && incoming().updatedByUid == request.auth.uid;
+
+      allow delete: if isAuthorizedAdmin()
+                    && isValidId(briefId);
     }
 
     // Subscribers collection matching

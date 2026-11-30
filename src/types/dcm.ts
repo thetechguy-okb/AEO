@@ -30,6 +30,91 @@ export const DCM_DIRECTIONS: { value: DcmDirection; label: string }[] = [
   { value: 'unchanged', label: 'Unchanged' }
 ];
 
+/**
+ * Five canonical AEO monitoring domains retained across evidence, incidents, and state assessments.
+ */
+export type DcmMonitoringDomain =
+  | 'Political space (association & movement)'
+  | 'Freedom of speech & expression'
+  | 'Administrative & regulatory neutrality'
+  | 'Security neutrality'
+  | 'Political intimidation & violence';
+
+export const DCM_MONITORING_DOMAINS: DcmMonitoringDomain[] = [
+  'Political space (association & movement)',
+  'Freedom of speech & expression',
+  'Administrative & regulatory neutrality',
+  'Security neutrality',
+  'Political intimidation & violence'
+];
+
+/**
+ * Structured tariff/venue cost record types (Anambra, Abia, Enugu comparability pattern).
+ * Distinguishes a published tariff from an invoice, a payment, a waiver, or a refusal.
+ */
+export type DcmTariffRecordType =
+  | 'Published tariff'
+  | 'Invoice'
+  | 'Payment'
+  | 'Waiver'
+  | 'Refusal';
+
+export const DCM_TARIFF_RECORD_TYPES: DcmTariffRecordType[] = [
+  'Published tariff',
+  'Invoice',
+  'Payment',
+  'Waiver',
+  'Refusal'
+];
+
+export interface DcmTariffVenueRecord {
+  recordType: DcmTariffRecordType;
+  /** Issuing agency or authority (e.g. ANSAA, ABSSAA, ENSPAA, State Stadium Board). */
+  authority: string;
+  /** Date of publication, invoice, payment, waiver, or refusal (YYYY-MM-DD). */
+  transactionDate: string;
+  /** Fee/venue category (e.g. Billboard / Outdoor signage, Public stadium / venue, Rally permit). */
+  category: string;
+  /** Stated fee amount or terms, where documented. */
+  amountOrTerms?: string;
+  /** Within-state comparable transaction (e.g. fee charged to ruling party or another actor in the same state). */
+  comparableTransaction?: string;
+  /** Practical effect on political campaigning or participation. */
+  practicalEffect: string;
+}
+
+/**
+ * Structured chronological role of an incident development (Benue multi-event sequence pattern).
+ * Allows original obstruction, institutional/police response, and subsequent access to be recorded distinctly.
+ */
+export type DcmIncidentDevelopmentType =
+  | 'Initial incident'
+  | 'Institutional / police response'
+  | 'Subsequent access / remedy'
+  | 'Editorial update';
+
+export const DCM_DEVELOPMENT_TYPES: DcmIncidentDevelopmentType[] = [
+  'Initial incident',
+  'Institutional / police response',
+  'Subsequent access / remedy',
+  'Editorial update'
+];
+
+export type DcmFeaturedDevelopmentCategory =
+  | 'first-assessment'
+  | 'colour-change'
+  | 'new-evidence-no-change'
+  | 'correction';
+
+export interface DcmFeaturedDevelopment {
+  stateCode: string;
+  category: DcmFeaturedDevelopmentCategory;
+  headline: string;
+  evidenceId?: string;
+  incidentId?: string;
+  dateLabel?: string;
+}
+
 export interface DcmApprovalRecord {
   approved: boolean;
   /** Optional Research approval reference (e.g. memo/sign-off reference such as AEO-RES-2026-11-19). */
@@ -72,6 +157,8 @@ export interface DcmStateRecord {
   lastSubstantiveReviewDate?: string;
   /** Research-supplied practical effect on political competitiveness (optional; never fabricated if absent) */
   practicalCompetitivenessEffect?: string;
+  /** Relevant AEO monitoring domain(s) implicated in this state assessment (optional) */
+  monitoringDomains?: DcmMonitoringDomain[];
 }
 
 export interface DcmPublication {
@@ -105,6 +192,8 @@ export interface DcmPublication {
   summary: string;
   changesSummary?: string;
   supportingDocumentUrl?: string;
+  /** Up to 3 editor-selected daily developments shown immediately below the public map */
+  featuredDevelopments?: DcmFeaturedDevelopment[];
   classifications: Record<string, DcmStateRecord>; // exactly 37 entries keyed by state code
   createdAt: number;
   updatedAt: number;
@@ -190,7 +279,17 @@ export interface DcmEvidenceRecord {
   title: string;
   publicDescription: string; // Approved public summary/description
   sourceName: string;
-  sourcePublicationDate: string; // YYYY-MM-DD
+  sourcePublicationDate: string; // YYYY-MM-DD (date of the source)
+  /** Date the underlying event occurred (YYYY-MM-DD, distinct from source date and AEO review date) */
+  eventDate?: string;
+  /** Date AEO reviewed this evidence record (YYYY-MM-DD) */
+  aeoReviewDate?: string;
+  /** Primary AEO monitoring domain covered by this evidence */
+  monitoringDomain?: DcmMonitoringDomain;
+  /** Practical effect on political participation (organising, movement, speech, assembly, campaigning) */
+  practicalEffect?: string;
+  /** Optional structured billboard/venue tariff vs invoice/payment/waiver/refusal record */
+  tariffRecord?: DcmTariffVenueRecord;
   sourceUrl?: string; // Validated external URL (https:// or http://)
   documentReference?: string; // Approved document reference
   verificationStatus: DcmEvidenceVerificationStatus; // Supplied by Research
@@ -223,6 +322,10 @@ export interface DcmIncidentRecord {
   /** Status label provided verbatim by Research (never auto-classified as verified or resolved). */
   researchStatusLabel: string;
   firstReportedDate: string; // YYYY-MM-DD
+  /** Primary AEO monitoring domain for this incident sequence */
+  monitoringDomain?: DcmMonitoringDomain;
+  /** Practical effect of the incident on political participation */
+  practicalEffect?: string;
   linkedPublicationIds: string[];
   visibility: DcmEvidenceVisibility;
   status: DcmRecordPublishStatus;
@@ -249,6 +352,8 @@ export interface DcmIncidentDevelopment {
   approvedDescription: string;
   /** Status provided verbatim by Research (never independently verified or marked resolved). */
   researchStatusLabel: string;
+  /** Chronological role of this step (original obstruction, institutional/police response, subsequent access/remedy) */
+  developmentType?: DcmIncidentDevelopmentType;
   /** Marked explicitly by Research when recording a remedy or subsequent corrective development. */
   isRemedyOrFollowUp?: boolean;
   sourceReferences: DcmSourceReference[];
@@ -343,6 +448,40 @@ export interface DcmEditorialHandoverRecord {
   updatedAt: number;
   createdByUid: string;
   updatedByUid: string;
+}
+
+/**
+ * Stage 3 (Redesign): Separate Weekly Analytical Brief record stored in `/dcm_weekly_briefs/{briefId}`.
+ * Answers "What mattered across the week, and why?" by synthesizing approved daily records,
+ * cross-state patterns, and institutional remedies — never a raw concatenation of 7 daily updates.
+ */
+export interface DcmWeeklyBrief {
+  id: string; // e.g. "dcm-weekly-2026-11-16-to-2026-11-22"
+  title: string;
+  reportingStartDate: string; // YYYY-MM-DD
+  reportingEndDate: string; // YYYY-MM-DD
+  reportingWeekLabel: string; // e.g. "16 – 22 November 2026"
+  publicationDate: string; // e.g. "23 November 2026"
+  /** Executive analytical overview answering what mattered across the week and why */
+  summary: string;
+  /** Cross-week analytical patterns identified across monitored domains and states */
+  keyPatterns: string;
+  /** Cross-state comparative synthesis (e.g. venue/tariff practices, movement/assembly trends) */
+  crossStateComparison?: string;
+  /** Institutional responses, remedies, and qualifications recorded during the week */
+  remediesAndResponses?: string;
+  /** Approved daily/period DCM edition IDs drawn upon in preparing this brief */
+  linkedPublicationIds: string[];
+  /** Canonical 2-letter state codes highlighted in this weekly analysis */
+  highlightedStateCodes: string[];
+  methodologyVersion: string;
+  status: DcmRecordPublishStatus;
+  approvalRecord?: DcmApprovalRecord;
+  publishedAt?: string;
+  createdAt: number;
+  updatedAt: number;
+  createdByUid?: string;
+  updatedByUid?: string;
 }
 
 export interface NigeriaJurisdiction {

@@ -1,9 +1,14 @@
 import {
   DcmApprovalRecord,
   DcmClassification,
+  DcmEvidenceRecord,
+  DcmFeaturedDevelopment,
+  DcmFeaturedDevelopmentCategory,
+  DcmMonitoringDomain,
   DcmPublication,
   DcmStateRecord,
   DCM_CLASSIFICATIONS,
+  DCM_MONITORING_DOMAINS,
   MONTH_NAMES,
   NIGERIA_37_JURISDICTIONS
 } from '../types/dcm';
@@ -221,11 +226,17 @@ export function carryForwardClassifications(
   for (const j of NIGERIA_37_JURISDICTIONS) {
     const prev = sourcePub.classifications?.[j.code];
     if (prev && DCM_CLASSIFICATIONS.includes(prev.classification)) {
+      // A carried-forward state cannot simultaneously remain 'newly-classified' ("first assessed" + "retained" contradiction)
+      const normalizedDirection =
+        (prev.direction || '').toLowerCase() === 'newly-classified'
+          ? 'unchanged'
+          : prev.direction;
+
       result[j.code] = {
         stateCode: j.code,
         stateName: j.name,
         classification: prev.classification,
-        direction: prev.direction,
+        direction: normalizedDirection,
         confidence: prev.confidence,
         keyFinding: prev.keyFinding || '',
         classificationRationale: prev.classificationRationale || '',
@@ -235,8 +246,12 @@ export function carryForwardClassifications(
         internalNotes: prev.internalNotes || '',
         carriedForward: true,
         carriedForwardFromPublicationId: prev.carriedForwardFromPublicationId || sourcePub.id,
-        // Preserve supplied substantive review date only; never fabricate one
-        ...(prev.lastSubstantiveReviewDate ? { lastSubstantiveReviewDate: prev.lastSubstantiveReviewDate } : {})
+        // Preserve supplied substantive review date, practical effect, and monitoring domains without fabricating any
+        ...(prev.lastSubstantiveReviewDate ? { lastSubstantiveReviewDate: prev.lastSubstantiveReviewDate } : {}),
+        ...(prev.practicalCompetitivenessEffect ? { practicalCompetitivenessEffect: prev.practicalCompetitivenessEffect } : {}),
+        ...(Array.isArray(prev.monitoringDomains) && prev.monitoringDomains.length > 0
+          ? { monitoringDomains: [...prev.monitoringDomains] }
+          : {})
       };
     } else {
       result[j.code] = {
@@ -393,12 +408,7 @@ export function validateDailyPublication(
     errors.push('Unauthorised action: Only an authorised AEO administrator can create, edit, approve, or publish daily DCM records.');
   }
 
-  // 2. Historical immutability guard
-  if (options.existingDoc && options.existingDoc.status === 'published') {
-    errors.push(
-      `Historical protection: Published daily edition "${options.existingDoc.id}" is immutable and cannot be overwritten. Create a new daily edition instead.`
-    );
-  }
+  // 2. Authorised admins may edit existing drafts, approved, or published daily editions
 
   // 3. Publication format & ID validation
   if (pub.publicationFormat !== 'daily') {
@@ -428,15 +438,50 @@ export function validateDailyPublication(
   const canonicalCodes = new Set(NIGERIA_37_JURISDICTIONS.map((j) => j.code));
   const missingOrInvalid: string[] = [];
   const invalidReviewDates: string[] = [];
+  const contradictoryFirstAssessedAndRetained: string[] = [];
+  const missingSubstantiveRationale: string[] = [];
+  const invalidDomainStates: string[] = [];
   const unknownCodes = Object.keys(classifications).filter((code) => !canonicalCodes.has(code));
 
   for (const j of NIGERIA_37_JURISDICTIONS) {
     const rec = classifications[j.code];
     if (!rec || !rec.classification || !DCM_CLASSIFICATIONS.includes(rec.classification)) {
       missingOrInvalid.push(`${j.name} (${j.code})`);
+      continue;
     }
-    if (rec?.lastSubstantiveReviewDate && !parseIsoDate(rec.lastSubstantiveReviewDate)) {
+    if (rec.lastSubstantiveReviewDate && !parseIsoDate(rec.lastSubstantiveReviewDate)) {
       invalidReviewDates.push(`${j.name} (${j.code})`);
+    }
+
+    // Publication Check 1: A state cannot be both "first assessed" (newly-classified) and "retained" (carried forward)
+    if (rec.carriedForward && (rec.direction || '').toLowerCase() === 'newly-classified') {
+      contradictoryFirstAssessedAndRetained.push(`${j.name} (${j.code})`);
+    }
+
+    // Publication Check 2: Newly updated substantive colours must carry an approved rationale before approval/publication
+    const isSubstantive = rec.classification !== 'Insufficient evidence';
+    const hasRationale = Boolean(
+      (rec.keyFinding || '').trim().length >= 5 ||
+        (rec.classificationRationale || '').trim().length >= 5 ||
+        (rec.evidenceSummary || '').trim().length >= 5
+    );
+    if (
+      (pub.status === 'approved' || pub.status === 'published') &&
+      isSubstantive &&
+      !rec.carriedForward &&
+      !hasRationale
+    ) {
+      missingSubstantiveRationale.push(`${j.name} (${j.code}) — ${rec.classification}`);
+    }
+
+    // Validate optional monitoring domains against the 5 canonical AEO domains
+    if (Array.isArray(rec.monitoringDomains)) {
+      const hasInvalidDomain = rec.monitoringDomains.some(
+        (d) => !DCM_MONITORING_DOMAINS.includes(d as DcmMonitoringDomain)
+      );
+      if (hasInvalidDomain) {
+        invalidDomainStates.push(`${j.name} (${j.code})`);
+      }
     }
   }
 
@@ -456,6 +501,29 @@ export function validateDailyPublication(
     errors.push(
       `Invalid last substantive review date (expected YYYY-MM-DD) for: ${invalidReviewDates.slice(0, 5).join(', ')}.`
     );
+  }
+
+  if (contradictoryFirstAssessedAndRetained.length > 0) {
+    errors.push(
+      `Publication check failed: A state cannot be both "first assessed" (newly-classified) and "retained" (carried forward) in the same edition: ${contradictoryFirstAssessedAndRetained.slice(0, 5).join(', ')}.`
+    );
+  }
+
+  if (missingSubstantiveRationale.length > 0) {
+    errors.push(
+      `Publication check failed: Substantive classification requires an approved rationale before approval or publication for: ${missingSubstantiveRationale.slice(0, 5).join(', ')}.`
+    );
+  }
+
+  if (invalidDomainStates.length > 0) {
+    errors.push(
+      `Invalid AEO monitoring domain selected for: ${invalidDomainStates.slice(0, 5).join(', ')}.`
+    );
+  }
+
+  // Validate optional editor-selected featured daily developments (max 3)
+  if (pub.featuredDevelopments !== undefined) {
+    errors.push(...validateFeaturedDevelopments(pub.featuredDevelopments));
   }
 
   // 7. Carry-forward & Quiet-day integrity checks
@@ -502,6 +570,164 @@ export function validateDailyPublication(
     errors,
     warnings
   };
+}
+
+const VALID_FEATURED_CATEGORIES: DcmFeaturedDevelopmentCategory[] = [
+  'first-assessment',
+  'colour-change',
+  'new-evidence-no-change',
+  'correction'
+];
+
+export function validateFeaturedDevelopments(items: DcmFeaturedDevelopment[]): string[] {
+  const errors: string[] = [];
+  if (!Array.isArray(items)) {
+    return ['Editor-selected daily developments must be a list.'];
+  }
+  if (items.length > 3) {
+    errors.push('At most 3 editor-selected daily developments may be featured immediately below the map.');
+  }
+  const canonicalCodes = new Set(NIGERIA_37_JURISDICTIONS.map((j) => j.code));
+  items.forEach((item, idx) => {
+    if (!item || typeof item !== 'object') {
+      errors.push(`Featured development #${idx + 1} is invalid.`);
+      return;
+    }
+    if (!item.stateCode || !canonicalCodes.has(item.stateCode)) {
+      errors.push(`Featured development #${idx + 1} must select a valid Nigerian state or FCT.`);
+    }
+    if (!item.category || !VALID_FEATURED_CATEGORIES.includes(item.category)) {
+      errors.push(`Featured development #${idx + 1} requires a valid category (first assessment, change of colour, new evidence without colour change, or correction).`);
+    }
+    const headline = (item.headline || '').trim();
+    if (headline.length < 5 || headline.length > 240) {
+      errors.push(`Featured development #${idx + 1} headline must be 5–240 characters.`);
+    }
+  });
+  return errors;
+}
+
+export interface DcmPublicationCheckItem {
+  id: string;
+  label: string;
+  status: 'pass' | 'warn' | 'fail';
+  detail: string;
+}
+
+/**
+ * Built-in Stage 2 Publication Checks for CMS desk review prior to approval/publication.
+ * Checks:
+ *  1. No state simultaneously marked "first assessed" (newly-classified) and "retained" (carried forward).
+ *  2. Substantive colours carry an approved rationale (key finding / decision rationale).
+ *  3. Linked public supporting evidence visibility for newly updated substantive states.
+ *  4. Quiet-day & carry-forward consistency.
+ *  5. Featured daily developments count (<= 3).
+ */
+export function runDcmPublicationChecks(params: {
+  pub: Partial<DcmPublication>;
+  sourcePub?: DcmPublication | null;
+  evidenceRecords?: DcmEvidenceRecord[];
+}): DcmPublicationCheckItem[] {
+  const { pub, sourcePub, evidenceRecords = [] } = params;
+  const classifications = pub.classifications || {};
+  const checks: DcmPublicationCheckItem[] = [];
+
+  const contradictions: string[] = [];
+  const missingRationales: string[] = [];
+  const updatedSubstantiveWithoutLinkedEvidence: string[] = [];
+
+  const publicEvidenceByState = new Map<string, number>();
+  for (const ev of evidenceRecords) {
+    if (
+      ev.status === 'published' &&
+      ev.visibility === 'public' &&
+      ev.verificationStatus !== 'Unverified Lead (Private)'
+    ) {
+      publicEvidenceByState.set(ev.stateCode, (publicEvidenceByState.get(ev.stateCode) || 0) + 1);
+    }
+  }
+
+  for (const j of NIGERIA_37_JURISDICTIONS) {
+    const rec = classifications[j.code];
+    if (!rec) continue;
+    if (rec.carriedForward && (rec.direction || '').toLowerCase() === 'newly-classified') {
+      contradictions.push(j.name);
+    }
+    const isSubstantive = rec.classification !== 'Insufficient evidence';
+    const hasRationale = Boolean(
+      (rec.keyFinding || '').trim().length >= 5 ||
+        (rec.classificationRationale || '').trim().length >= 5 ||
+        (rec.evidenceSummary || '').trim().length >= 5
+    );
+    if (isSubstantive && !rec.carriedForward && !hasRationale) {
+      missingRationales.push(j.name);
+    }
+    if (isSubstantive && !rec.carriedForward && (publicEvidenceByState.get(j.code) || 0) === 0) {
+      updatedSubstantiveWithoutLinkedEvidence.push(j.name);
+    }
+  }
+
+  checks.push({
+    id: 'no-first-assessed-retained-contradiction',
+    label: 'No "first assessed" + "retained" contradiction',
+    status: contradictions.length === 0 ? 'pass' : 'fail',
+    detail:
+      contradictions.length === 0
+        ? 'No state is simultaneously marked newly-classified and carried forward.'
+        : `Contradiction in: ${contradictions.slice(0, 5).join(', ')}.`
+  });
+
+  checks.push({
+    id: 'substantive-rationale',
+    label: 'Substantive colours have an approved rationale',
+    status: missingRationales.length === 0 ? 'pass' : 'fail',
+    detail:
+      missingRationales.length === 0
+        ? 'Every newly updated substantive classification has a non-empty rationale.'
+        : `Missing rationale for: ${missingRationales.slice(0, 5).join(', ')}.`
+  });
+
+  checks.push({
+    id: 'linked-public-evidence',
+    label: 'Supporting public evidence linked',
+    status: updatedSubstantiveWithoutLinkedEvidence.length === 0 ? 'pass' : 'warn',
+    detail:
+      updatedSubstantiveWithoutLinkedEvidence.length === 0
+        ? 'All newly updated substantive states have at least one published public evidence record.'
+        : `No published public evidence linked yet for: ${updatedSubstantiveWithoutLinkedEvidence.slice(0, 5).join(', ')}. Add or link supporting sources in Evidence & Sources.`
+  });
+
+  if (sourcePub) {
+    const diff = diffClassificationsAgainstSource(classifications, sourcePub);
+    const hasQuietViolation = Boolean(pub.isQuietDay && diff.changedCodes.length > 0);
+    const hasSilentChange = diff.unapprovedSilentChanges.length > 0;
+    checks.push({
+      id: 'carry-forward-quiet-integrity',
+      label: 'Carry-forward & quiet-day integrity',
+      status: hasQuietViolation || hasSilentChange ? 'fail' : 'pass',
+      detail: hasQuietViolation
+        ? `Quiet-day lock violated by changes in: ${diff.changedCodes.join(', ')}.`
+        : hasSilentChange
+          ? `Silent modification on carried-forward state(s): ${diff.unapprovedSilentChanges.join(', ')}.`
+          : `${diff.carriedForwardCount} carried forward · ${diff.updatedCount} updated · ${diff.changedCodes.length} colour change(s).`
+    });
+  }
+
+  const featured = pub.featuredDevelopments || [];
+  const featuredErrors = featured.length > 0 ? validateFeaturedDevelopments(featured) : [];
+  checks.push({
+    id: 'featured-developments',
+    label: 'Featured daily developments (max 3)',
+    status: featuredErrors.length > 0 ? 'fail' : 'pass',
+    detail:
+      featuredErrors.length > 0
+        ? featuredErrors[0]
+        : featured.length > 0
+          ? `${featured.length} editor-selected development(s) configured for display below the map.`
+          : 'Auto-derived from approved changes and linked evidence (up to 3 items).'
+  });
+
+  return checks;
 }
 
 /**
@@ -565,12 +791,6 @@ export function validateLegacyPublication(
     errors.push('Unauthorised action: Only an authorised AEO administrator can modify or publish DCM records.');
   }
 
-  if (options.existingDoc && options.existingDoc.status === 'published') {
-    errors.push(
-      `Historical protection: Published edition "${options.existingDoc.id}" cannot be overwritten. Issue a corrected revision instead so the original version is preserved.`
-    );
-  }
-
   if (!pub.id || !DOC_ID_REGEX.test(pub.id)) {
     errors.push('A valid unique publication ID (letters, numbers, hyphens, underscores) is required.');
   }
@@ -589,10 +809,15 @@ export function validateLegacyPublication(
   const missingOrInvalid: string[] = [];
   const unknownCodes = Object.keys(classifications).filter((code) => !canonicalCodes.has(code));
 
+  const contradictoryLegacy: string[] = [];
   for (const j of NIGERIA_37_JURISDICTIONS) {
     const rec = classifications[j.code];
     if (!rec || !rec.classification || !DCM_CLASSIFICATIONS.includes(rec.classification)) {
       missingOrInvalid.push(`${j.name} (${j.code})`);
+      continue;
+    }
+    if (rec.carriedForward && (rec.direction || '').toLowerCase() === 'newly-classified') {
+      contradictoryLegacy.push(`${j.name} (${j.code})`);
     }
   }
 
@@ -602,8 +827,18 @@ export function validateLegacyPublication(
     );
   }
 
+  if (contradictoryLegacy.length > 0) {
+    errors.push(
+      `Publication check failed: A state cannot be both "first assessed" (newly-classified) and "retained" (carried forward) in the same edition: ${contradictoryLegacy.slice(0, 5).join(', ')}.`
+    );
+  }
+
   if (unknownCodes.length > 0) {
     errors.push(`Unrecognised jurisdiction code(s) present: ${unknownCodes.slice(0, 5).join(', ')}.`);
+  }
+
+  if (pub.featuredDevelopments !== undefined) {
+    errors.push(...validateFeaturedDevelopments(pub.featuredDevelopments));
   }
 
   if (pub.status === 'approved' || pub.status === 'published') {

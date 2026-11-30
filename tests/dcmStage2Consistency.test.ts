@@ -496,7 +496,7 @@ async function main() {
       assert.equal(incompleteDaily.valid, false);
       assert.ok(incompleteDaily.errors.some((e) => e.includes('FC')));
 
-      // 7d. Legacy publication publishing without approval reference MUST be blocked, and overwriting published legacy blocked
+      // 7d. Legacy publication publishing without approval MUST be blocked, while authorised admin editing published legacy with approval is allowed
       const legacyUnapproved = validateLegacyPublication(
         { ...baselineLegacyPub, id: 'dcm-2026-12-15', status: 'published', approvalRecord: undefined },
         { isAuthorizedAdmin: true, actorUid: OWNER_UID }
@@ -504,13 +504,24 @@ async function main() {
       assert.equal(legacyUnapproved.valid, false);
       assert.ok(legacyUnapproved.errors.some((e) => e.toLowerCase().includes('approval')));
 
-      const legacyOverwrite = validateLegacyPublication(baselineLegacyPub, {
-        isAuthorizedAdmin: true,
-        actorUid: OWNER_UID,
-        existingDoc: baselineLegacyPub
-      });
-      assert.equal(legacyOverwrite.valid, false);
-      assert.ok(legacyOverwrite.errors.some((e) => e.toLowerCase().includes('overwritten')));
+      const legacyAdminEdit = validateLegacyPublication(
+        {
+          ...baselineLegacyPub,
+          summary: 'Updated legacy summary by authorised admin.',
+          approvalRecord: {
+            approved: true,
+            approvedAt: '2026-11-22T16:10:00.000Z',
+            recordedByUid: OWNER_UID,
+            recordedAt: '2026-11-22T16:12:00.000Z'
+          }
+        },
+        {
+          isAuthorizedAdmin: true,
+          actorUid: OWNER_UID,
+          existingDoc: baselineLegacyPub
+        }
+      );
+      assert.equal(legacyAdminEdit.valid, true);
 
       // 7e. Issuing a corrected revision creates a new versioned draft preserving the original published snapshot
       const publishedDaily: DcmPublication = {
@@ -886,24 +897,54 @@ async function main() {
           }).allowed,
           expected: true
         },
-        // 5. Published records CANNOT be overwritten or deleted (even by Owner / Active Admin)
+        // 5. Published records are editable by authorised admins (with valid approval & UID binding), but NEVER by non-admins
         {
-          label: 'Owner UPDATE/overwrite published daily doc (DENY)',
+          label: 'Owner UPDATE published daily doc with valid approval & matching UID (ALLOW)',
           actual: evaluateFirestoreRequest(ruleset, store, {
             operation: 'update',
             path: `dcm_daily_publications/${publishedDoc.id}`,
             auth: { uid: OWNER_UID },
-            incomingData: { ...publishedDoc, summary: 'Silent overwrite attempt on published record!' }
+            incomingData: {
+              ...publishedDoc,
+              summary: 'Corrected daily summary by Owner admin.',
+              updatedByUid: OWNER_UID,
+              approvalRecord: {
+                ...publishedDoc.approvalRecord,
+                recordedByUid: OWNER_UID
+              }
+            }
           }).allowed,
-          expected: false
+          expected: true
         },
         {
-          label: 'Active admin UPDATE/overwrite published daily doc (DENY)',
+          label: 'Active admin UPDATE published daily doc with valid approval & matching UID (ALLOW)',
           actual: evaluateFirestoreRequest(ruleset, store, {
             operation: 'update',
             path: `dcm_daily_publications/${publishedDoc.id}`,
             auth: { uid: ACTIVE_ADMIN_UID },
-            incomingData: { ...publishedDoc, updatedByUid: ACTIVE_ADMIN_UID, summary: 'Silent overwrite attempt!' }
+            incomingData: {
+              ...publishedDoc,
+              updatedByUid: ACTIVE_ADMIN_UID,
+              summary: 'Corrected daily summary by Active Admin.',
+              approvalRecord: {
+                ...publishedDoc.approvalRecord,
+                recordedByUid: ACTIVE_ADMIN_UID
+              }
+            }
+          }).allowed,
+          expected: true
+        },
+        {
+          label: 'Non-admin UPDATE published daily doc (DENY)',
+          actual: evaluateFirestoreRequest(ruleset, store, {
+            operation: 'update',
+            path: `dcm_daily_publications/${publishedDoc.id}`,
+            auth: { uid: PUBLIC_SIGNED_IN_UID },
+            incomingData: {
+              ...publishedDoc,
+              updatedByUid: PUBLIC_SIGNED_IN_UID,
+              summary: 'Unauthorised edit attempt!'
+            }
           }).allowed,
           expected: false
         },

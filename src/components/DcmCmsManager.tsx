@@ -4,19 +4,23 @@ import {
   Download, UploadCloud, Eye, Save, X, RotateCcw, 
   Check, Filter, ShieldCheck, Sparkles, Layers, FileSpreadsheet,
   AlertTriangle, Calendar, Info, Clock, Lock, Copy, FileCheck2, Send,
-  FileText, GitBranch, Newspaper
+  FileText, GitBranch, Newspaper, BookOpen, ClipboardList
 } from 'lucide-react';
 import { useCMS } from '../context/CMSContext';
 import { auth } from '../lib/firebase';
 import { 
   DcmPublication, 
   DcmClassification, 
+  DcmFeaturedDevelopment,
+  DcmFeaturedDevelopmentCategory,
+  DcmMonitoringDomain,
   DcmStateRecord, 
   RightOfResponseStatus,
   NIGERIA_37_JURISDICTIONS, 
   DCM_CLASSIFICATIONS, 
   DCM_DIRECTIONS,
   DCM_CONFIDENCE_LEVELS,
+  DCM_MONITORING_DOMAINS,
   RIGHT_OF_RESPONSE_OPTIONS,
   DCM_COLORS,
   MONTH_NAMES
@@ -36,12 +40,15 @@ import {
   formatWatCutoff,
   isDailyPublication,
   parseIsoDate,
+  runDcmPublicationChecks,
   validateDailyPublication,
   validateLegacyPublication
 } from '../utils/dcmDaily';
 import { auditPublicationConsistency } from '../utils/dcmConsistency';
 import { DcmEvidenceCmsManager } from './DcmEvidenceCmsManager';
 import { DcmEditorialPublishingManager } from './DcmEditorialPublishingManager';
+import { DcmWeeklyBriefCmsManager } from './DcmWeeklyBriefCmsManager';
+import { DcmLegacyAuditPanel } from './DcmLegacyAuditPanel';
 
 function createBlank37Jurisdictions(): Record<string, DcmStateRecord> {
   return createBlank37Classifications();
@@ -56,7 +63,8 @@ export const DcmCmsManager: React.FC = () => {
     deleteDailyDcmPublication,
     dcmEvidence,
     dcmIncidents,
-    dcmEditorialHandovers
+    dcmEditorialHandovers,
+    dcmWeeklyBriefs
   } = useCMS();
 
   const publications = useMemo(() => {
@@ -69,7 +77,7 @@ export const DcmCmsManager: React.FC = () => {
     return [...getPublishedDcmSorted(publications)].reverse();
   }, [publications]);
 
-  const [dcmSectionTab, setDcmSectionTab] = useState<'publications' | 'evidence' | 'incidents' | 'editorial'>('publications');
+  const [dcmSectionTab, setDcmSectionTab] = useState<'publications' | 'evidence' | 'incidents' | 'weekly' | 'editorial' | 'audit'>('publications');
   const [formatFilter, setFormatFilter] = useState<'all' | 'daily' | 'legacy'>('all');
   const [editingPub, setEditingPub] = useState<Partial<DcmPublication> | null>(null);
   const [editingExistingId, setEditingExistingId] = useState<string | null>(null);
@@ -98,9 +106,10 @@ export const DcmCmsManager: React.FC = () => {
     return publications.find((p) => p.id === editingExistingId) || null;
   }, [editingExistingId, publications]);
 
-  const isReadOnlyPublishedDaily = Boolean(
+  const isEditingPublished = Boolean(
     existingRecord && existingRecord.status === 'published'
   );
+  const isReadOnlyPublishedDaily = false;
 
   const carryForwardSourcePub = useMemo(() => {
     if (!editingPub?.carriedForwardFromPublicationId) return null;
@@ -136,12 +145,25 @@ export const DcmCmsManager: React.FC = () => {
       status: (editingPub.status as any) || 'draft',
       isLatest: Boolean(editingPub.isLatest),
       summary: editingPub.summary || '',
+      featuredDevelopments: editingPub.featuredDevelopments,
       classifications,
       createdAt: editingPub.createdAt || 0,
       updatedAt: editingPub.updatedAt || 0
     };
     return auditPublicationConsistency(candidate, carryForwardSourcePub);
   }, [editingPub, isEditingDaily, classifications, carryForwardSourcePub]);
+
+  const livePublicationChecks = useMemo(() => {
+    if (!editingPub) return [];
+    return runDcmPublicationChecks({
+      pub: {
+        ...editingPub,
+        classifications
+      },
+      sourcePub: carryForwardSourcePub,
+      evidenceRecords: dcmEvidence
+    });
+  }, [editingPub, classifications, carryForwardSourcePub, dcmEvidence]);
 
   const filteredPublicationsList = useMemo(() => {
     return publications.filter((pub) => {
@@ -275,7 +297,7 @@ export const DcmCmsManager: React.FC = () => {
     setClassifications(map);
     setApproverName(pub.approvalRecord?.approvedByName || '');
     setApprovalReference(pub.approvalRecord?.approvalReference || '');
-    setApprovalConfirmed(Boolean(pub.approvalRecord?.approved));
+    setApprovalConfirmed(Boolean(pub.approvalRecord?.approved || pub.status === 'published'));
     setValidationErrors([]);
     setShowLivePreview(false);
   };
@@ -412,7 +434,11 @@ export const DcmCmsManager: React.FC = () => {
   };
 
   // Update field for a state
-  const handleStateFieldChange = (stateCode: string, field: keyof DcmStateRecord, value: string) => {
+  const handleStateFieldChange = <K extends keyof DcmStateRecord>(
+    stateCode: string,
+    field: K,
+    value: DcmStateRecord[K]
+  ) => {
     if (isReadOnlyPublishedDaily) return;
     setClassifications(prev => {
       const existing = prev[stateCode] || {
@@ -464,7 +490,7 @@ export const DcmCmsManager: React.FC = () => {
     showStatus(`All 37 jurisdictions set to "${targetClass}".`);
   };
 
-  // Acceptable CSV format generator
+  // Acceptable CSV format generator (11-column format matching CMS CSV uploader)
   const generateAcceptableCsv = (recordsMap?: Record<string, DcmStateRecord>): string => {
     const headers = [
       'state_code',
@@ -479,38 +505,75 @@ export const DcmCmsManager: React.FC = () => {
       'carried_forward',
       'last_substantive_review_date'
     ];
+    const escapeCell = (val: string) => `"${(val || '').replace(/"/g, '""')}"`;
     const rows = NIGERIA_37_JURISDICTIONS.map(j => {
-      const current = recordsMap?.[j.code] || classifications[j.code];
+      const current = recordsMap ? recordsMap[j.code] : undefined;
       const cls = current?.classification || 'Insufficient evidence';
       const dir = current?.direction || (cls === 'Insufficient evidence' ? 'insufficient-basis' : 'unchanged');
       const conf = current?.confidence || (cls === 'Insufficient evidence' ? 'Low' : 'Medium');
-      const keyF = (current?.keyFinding || current?.classificationRationale || '').replace(/"/g, '""');
-      const rat = (current?.classificationRationale || '').replace(/"/g, '""');
-      const evi = (current?.evidenceSummary || '').replace(/"/g, '""');
+      const keyF = current?.keyFinding || current?.classificationRationale || '';
+      const rat = current?.classificationRationale || '';
+      const evi = current?.evidenceSummary || '';
       const ror = current?.rightOfResponseStatus || 'Not required';
       const cf = current?.carriedForward ? 'true' : 'false';
       const reviewDate = current?.lastSubstantiveReviewDate || '';
-      return `"${j.code}","${j.name}","${cls}","${dir}","${conf}","${keyF}","${rat}","${evi}","${ror}","${cf}","${reviewDate}"`;
+      return [
+        j.code,
+        j.name,
+        cls,
+        dir,
+        conf,
+        keyF,
+        rat,
+        evi,
+        ror,
+        cf,
+        reviewDate
+      ].map(escapeCell).join(',');
     });
 
     // Prepend UTF-8 BOM (\uFEFF) for seamless compatibility across Excel, Numbers, and Google Sheets
     return '\uFEFF' + [headers.join(','), ...rows].join('\r\n');
   };
 
-  // Download acceptable CSV file
-  const handleDownloadAcceptableCsv = (customRecords?: Record<string, DcmStateRecord>, filenameSuffix = 'template') => {
-    const csvContent = generateAcceptableCsv(customRecords);
+  const triggerCsvDownload = (csvContent: string, filename: string) => {
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    const sanitizedPeriod = editingPub?.reportingPeriodLabel?.replace(/[^a-zA-Z0-9]/g, '_') || filenameSuffix;
-    link.download = `dcm_acceptable_format_37_jurisdictions_${sanitizedPeriod}.csv`;
+    link.download = filename;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
-    showStatus('Acceptable DCM CSV format downloaded (includes all 37 Nigerian jurisdictions).');
+  };
+
+  // Download acceptable CSV file (blank template or current editor state matrix)
+  const handleDownloadAcceptableCsv = (customRecords?: Record<string, DcmStateRecord>, filenameSuffix = 'template') => {
+    const csvContent = generateAcceptableCsv(customRecords);
+    const baseLabel = customRecords
+      ? (editingPub?.assessmentDate || editingPub?.reportingPeriodLabel || editingPub?.id || filenameSuffix)
+      : filenameSuffix;
+    const sanitizedLabel = baseLabel.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'template';
+    const filename = customRecords
+      ? `dcm_${sanitizedLabel}.csv`
+      : `dcm_acceptable_format_37_jurisdictions_${sanitizedLabel}.csv`;
+    triggerCsvDownload(csvContent, filename);
+    showStatus(
+      customRecords
+        ? `Downloaded CSV for "${editingPub?.reportingPeriodLabel || 'current DCM'}" (all 37 jurisdictions).`
+        : 'Acceptable DCM CSV template downloaded (includes all 37 Nigerian jurisdictions).'
+    );
+  };
+
+  // Download CSV for a specific DCM publication directly from the CMS list
+  const handleDownloadPublicationCsv = (pub: DcmPublication) => {
+    const csvContent = generateAcceptableCsv(pub.classifications || {});
+    const rawSlug = pub.assessmentDate || pub.reportingPeriodLabel || pub.id;
+    const sanitizedSlug = rawSlug.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || pub.id;
+    const filename = `dcm_${sanitizedSlug}.csv`;
+    triggerCsvDownload(csvContent, filename);
+    showStatus(`Downloaded CSV for "${pub.reportingPeriodLabel || pub.title}" (${filename}).`);
   };
 
   // Normalize classification from full name or code (G, A, O, R, X)
@@ -885,7 +948,7 @@ export const DcmCmsManager: React.FC = () => {
       assessmentDate: editingPub.assessmentDate || '',
       evidenceCutoffTimeWat: cutoffTimeFallback,
       evidenceCutoffDateTimeWat: wat.valid ? wat.isoWat : '',
-      publishedAt: targetStatus === 'published' ? nowIso : undefined,
+      publishedAt: targetStatus === 'published' ? (editingPub.publishedAt || nowIso) : undefined,
       isQuietDay: Boolean(editingPub.isQuietDay),
       carriedForwardAllStates: allCarried,
       carriedForwardFromPublicationId: editingPub.carriedForwardFromPublicationId,
@@ -899,6 +962,18 @@ export const DcmCmsManager: React.FC = () => {
       summary: editingPub.summary || '',
       changesSummary: editingPub.changesSummary || '',
       supportingDocumentUrl: editingPub.supportingDocumentUrl || '',
+      ...(Array.isArray(editingPub.featuredDevelopments) && editingPub.featuredDevelopments.length > 0
+        ? {
+            featuredDevelopments: editingPub.featuredDevelopments
+              .slice(0, 3)
+              .map((fd) => ({
+                stateCode: fd.stateCode,
+                category: fd.category,
+                headline: (fd.headline || '').trim(),
+                ...(fd.dateLabel ? { dateLabel: fd.dateLabel.trim() } : {})
+              }))
+          }
+        : {}),
       classifications,
       createdAt: editingPub.createdAt || Date.now(),
       updatedAt: Date.now(),
@@ -928,7 +1003,9 @@ export const DcmCmsManager: React.FC = () => {
       await saveDailyDcmPublication(candidate);
       const actionLabel =
         targetStatus === 'published'
-          ? 'published (now immutable and visible on the public DCM)'
+          ? (isEditingPublished
+            ? 'updated and live on the public DCM'
+            : 'published and visible on the public DCM')
           : targetStatus === 'approved'
           ? 'marked Research-Approved (private in CMS until published)'
           : 'saved as a private Draft';
@@ -997,6 +1074,18 @@ export const DcmCmsManager: React.FC = () => {
       summary: editingPub.summary || '',
       changesSummary: editingPub.changesSummary || '',
       supportingDocumentUrl: editingPub.supportingDocumentUrl || '',
+      ...(Array.isArray(editingPub.featuredDevelopments) && editingPub.featuredDevelopments.length > 0
+        ? {
+            featuredDevelopments: editingPub.featuredDevelopments
+              .slice(0, 3)
+              .map((fd) => ({
+                stateCode: fd.stateCode,
+                category: fd.category,
+                headline: (fd.headline || '').trim(),
+                ...(fd.dateLabel ? { dateLabel: fd.dateLabel.trim() } : {})
+              }))
+          }
+        : {}),
       classifications: classifications,
       createdAt: editingPub.createdAt || Date.now(),
       updatedAt: Date.now(),
@@ -1155,6 +1244,18 @@ export const DcmCmsManager: React.FC = () => {
           </button>
           <button
             type="button"
+            onClick={() => setDcmSectionTab('weekly')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-mono font-bold uppercase tracking-wider transition-all cursor-pointer ${
+              dcmSectionTab === 'weekly'
+                ? 'bg-brand-blue text-white shadow-xs'
+                : 'text-slate-700 hover:bg-white'
+            }`}
+          >
+            <BookOpen className="w-3.5 h-3.5" />
+            <span>Weekly Briefs ({dcmWeeklyBriefs.length})</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setDcmSectionTab('editorial')}
             className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-mono font-bold uppercase tracking-wider transition-all cursor-pointer ${
               dcmSectionTab === 'editorial'
@@ -1165,16 +1266,32 @@ export const DcmCmsManager: React.FC = () => {
             <Newspaper className="w-3.5 h-3.5" />
             <span>DCM Editorial Publishing ({dcmEditorialHandovers.length})</span>
           </button>
+          <button
+            type="button"
+            onClick={() => setDcmSectionTab('audit')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-mono font-bold uppercase tracking-wider transition-all cursor-pointer ${
+              dcmSectionTab === 'audit'
+                ? 'bg-brand-blue text-white shadow-xs'
+                : 'text-slate-700 hover:bg-white'
+            }`}
+          >
+            <ClipboardList className="w-3.5 h-3.5" />
+            <span>Records Audit</span>
+          </button>
         </div>
       )}
 
-      {/* Stage 3 Evidence & Incident Managers & Stage 6 Editorial Publishing */}
+      {/* Stage 3 Evidence, Incident, Weekly Briefs, Editorial Publishing & Records Audit */}
       {!editingPub && dcmSectionTab === 'evidence' ? (
         <DcmEvidenceCmsManager mode="evidence" />
       ) : !editingPub && dcmSectionTab === 'incidents' ? (
         <DcmEvidenceCmsManager mode="incidents" />
+      ) : !editingPub && dcmSectionTab === 'weekly' ? (
+        <DcmWeeklyBriefCmsManager />
       ) : !editingPub && dcmSectionTab === 'editorial' ? (
         <DcmEditorialPublishingManager />
+      ) : !editingPub && dcmSectionTab === 'audit' ? (
+        <DcmLegacyAuditPanel />
       ) : !editingPub ? (
         <div className="space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-line pb-4">
@@ -1364,12 +1481,6 @@ export const DcmCmsManager: React.FC = () => {
                               Quiet Day
                             </span>
                           )}
-                          {isImmutablePublished && (
-                            <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold tracking-wider uppercase bg-slate-100 text-slate-700 border border-slate-300 inline-flex items-center gap-1">
-                              <Lock className="w-2.5 h-2.5" />
-                              Immutable
-                            </span>
-                          )}
                           {pub.isLatest && pub.status === 'published' && (
                             <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold tracking-wider uppercase bg-blue-50 text-brand-blue border border-blue-200 flex items-center gap-1">
                               <Sparkles className="w-3 h-3" />
@@ -1442,20 +1553,21 @@ export const DcmCmsManager: React.FC = () => {
 
                         <button
                           type="button"
+                          onClick={() => handleDownloadPublicationCsv(pub)}
+                          className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-line text-xs font-semibold font-mono flex items-center gap-1 transition-colors cursor-pointer"
+                          title={`Download 37-state CSV for ${pub.reportingPeriodLabel || pub.title}`}
+                        >
+                          <Download className="w-3.5 h-3.5 text-brand-blue" />
+                          <span>CSV</span>
+                        </button>
+
+                        <button
+                          type="button"
                           onClick={() => handleEdit(pub)}
                           className="px-3 py-1.5 rounded-lg bg-paper hover:bg-line text-ink text-xs font-semibold font-mono flex items-center gap-1.5 transition-colors cursor-pointer"
                         >
-                          {isImmutablePublished ? (
-                            <>
-                              <Eye className="w-3.5 h-3.5 text-slate-600" />
-                              <span>View Record</span>
-                            </>
-                          ) : (
-                            <>
-                              <Edit3 className="w-3.5 h-3.5 text-brand-blue" />
-                              <span>Edit</span>
-                            </>
-                          )}
+                          <Edit3 className="w-3.5 h-3.5 text-brand-blue" />
+                          <span>Edit</span>
                         </button>
 
                         <button
@@ -1492,10 +1604,10 @@ export const DcmCmsManager: React.FC = () => {
                     Quiet-Day Update
                   </span>
                 )}
-                {isReadOnlyPublishedDaily && (
-                  <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase tracking-wider bg-slate-200 text-slate-800 inline-flex items-center gap-1">
-                    <Lock className="w-3 h-3" />
-                    Published · Read-Only
+                {isEditingPublished && (
+                  <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase tracking-wider bg-emerald-100 text-emerald-800 border border-emerald-200 inline-flex items-center gap-1">
+                    <Edit3 className="w-3 h-3" />
+                    Editing Published Record
                   </span>
                 )}
                 <span className="text-xs font-mono text-mut">
@@ -1523,10 +1635,20 @@ export const DcmCmsManager: React.FC = () => {
 
               <button
                 type="button"
+                onClick={() => handleDownloadAcceptableCsv(classifications, editingPub.id || 'dcm')}
+                className="px-3.5 py-2 rounded-xl text-xs font-mono font-semibold bg-white hover:bg-line text-ink border border-line flex items-center gap-1.5 transition-all cursor-pointer"
+                title="Download 37-state CSV for this DCM publication"
+              >
+                <Download className="w-4 h-4 text-brand-blue" />
+                <span>Download CSV</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={handleCancel}
                 className="px-3.5 py-2 rounded-xl text-xs font-mono font-semibold bg-white hover:bg-line text-mut hover:text-ink border border-line transition-all cursor-pointer"
               >
-                {isReadOnlyPublishedDaily ? 'Back to List' : 'Cancel'}
+                Cancel
               </button>
 
               {existingRecord && (
@@ -1542,67 +1664,62 @@ export const DcmCmsManager: React.FC = () => {
                 </button>
               )}
 
-              {!isReadOnlyPublishedDaily ? (
-                !isEditingDaily ? (
-                  <button
-                    type="button"
-                    disabled={isSaving}
-                    onClick={handleSave}
-                    className="px-5 py-2 rounded-xl text-xs font-mono font-bold tracking-wider uppercase bg-brand-green hover:bg-emerald-700 disabled:opacity-50 text-white shadow-sm flex items-center gap-2 transition-all cursor-pointer"
-                  >
-                    <Save className="w-4 h-4" />
-                    <span>{isSaving ? 'Saving...' : 'Save Publication'}</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={isSaving}
-                    onClick={() => handleSaveDaily('draft')}
-                    className="px-4 py-2 rounded-xl text-xs font-mono font-bold tracking-wider uppercase bg-slate-800 hover:bg-slate-900 disabled:opacity-50 text-white shadow-sm flex items-center gap-2 transition-all cursor-pointer"
-                  >
-                    <Save className="w-4 h-4" />
-                    <span>{isSaving ? 'Saving...' : 'Save Draft'}</span>
-                  </button>
-                )
+              {isEditingPublished && existingRecord && (
+                <button
+                  type="button"
+                  onClick={() => handleCreateCorrectionRevision(existingRecord)}
+                  className="px-3.5 py-2 rounded-xl text-xs font-mono font-bold tracking-wider uppercase bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 flex items-center gap-1.5 transition-all cursor-pointer"
+                  title="Create a separate versioned copy instead of editing in place"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Save as New Revision</span>
+                </button>
+              )}
+
+              {!isEditingDaily ? (
+                <button
+                  type="button"
+                  disabled={isSaving}
+                  onClick={handleSave}
+                  className="px-5 py-2 rounded-xl text-xs font-mono font-bold tracking-wider uppercase bg-brand-green hover:bg-emerald-700 disabled:opacity-50 text-white shadow-sm flex items-center gap-2 transition-all cursor-pointer"
+                >
+                  <Save className="w-4 h-4" />
+                  <span>{isSaving ? 'Saving...' : isEditingPublished ? 'Save Changes' : 'Save Publication'}</span>
+                </button>
+              ) : isEditingPublished ? (
+                <button
+                  type="button"
+                  disabled={isSaving || !approvalConfirmed}
+                  onClick={() => handleSaveDaily('published')}
+                  className="px-5 py-2 rounded-xl text-xs font-mono font-bold tracking-wider uppercase bg-brand-green hover:bg-emerald-700 disabled:opacity-40 text-white shadow-sm flex items-center gap-2 transition-all cursor-pointer disabled:cursor-not-allowed"
+                >
+                  <Save className="w-4 h-4" />
+                  <span>{isSaving ? 'Updating...' : 'Save & Update Live'}</span>
+                </button>
               ) : (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => existingRecord && handleCreateCorrectionRevision(existingRecord)}
-                    className="px-4 py-2 rounded-xl text-xs font-mono font-bold tracking-wider uppercase bg-amber-600 hover:bg-amber-700 text-white shadow-sm flex items-center gap-2 transition-all cursor-pointer"
-                  >
-                    <RotateCcw className="w-4 h-4" />
-                    <span>Issue Corrected Revision</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => existingRecord && handleStartNewDaily({ isQuietDay: false, sourcePub: existingRecord })}
-                    className="px-4 py-2 rounded-xl text-xs font-mono font-bold tracking-wider uppercase bg-brand-blue hover:bg-brand-blue-dark text-white shadow-sm flex items-center gap-2 transition-all cursor-pointer"
-                  >
-                    <Copy className="w-4 h-4" />
-                    <span>Start New Daily From This</span>
-                  </button>
-                </>
+                <button
+                  type="button"
+                  disabled={isSaving}
+                  onClick={() => handleSaveDaily('draft')}
+                  className="px-4 py-2 rounded-xl text-xs font-mono font-bold tracking-wider uppercase bg-slate-800 hover:bg-slate-900 disabled:opacity-50 text-white shadow-sm flex items-center gap-2 transition-all cursor-pointer"
+                >
+                  <Save className="w-4 h-4" />
+                  <span>{isSaving ? 'Saving...' : 'Save Draft'}</span>
+                </button>
               )}
             </div>
           </div>
 
-          {/* Read-Only Immutability Notice */}
-          {isReadOnlyPublishedDaily && (
-            <div className="bg-slate-100 border border-slate-300 rounded-xl p-4 flex items-start gap-3 text-xs text-slate-800">
-              <Lock className="w-4 h-4 text-slate-700 shrink-0 mt-0.5" />
+          {/* Editing Published Record Notice */}
+          {isEditingPublished && (
+            <div className="bg-amber-50/80 border border-amber-200 rounded-xl p-4 flex items-start gap-3 text-xs text-amber-950">
+              <Info className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
               <div className="space-y-1">
-                <div className="font-bold">Published Historical Record (Immutable)</div>
+                <div className="font-bold">Editing Live Published Record</div>
                 <p>
-                  This DCM publication is locked against overwrite or deletion to preserve historical integrity
-                  {editingPub.publishedAt ? ` (released ${formatTimestampInWat(editingPub.publishedAt)})` : ''}.
-                  {editingPub.approvalRecord?.approvalReference && (
-                    <> Documented Research reference: <strong>{editingPub.approvalRecord.approvalReference}</strong>.</>
-                  )}
-                  {editingPub.approvalRecord?.recordedByEmail && (
-                    <> Recorded by admin: <strong>{editingPub.approvalRecord.recordedByEmail}</strong>.</>
-                  )}{' '}
-                  To issue a subsequent correction while preserving this version, click <strong>Issue Corrected Revision</strong>.
+                  You are editing a published DCM edition
+                  {editingPub.publishedAt ? ` (originally published ${formatTimestampInWat(editingPub.publishedAt)})` : ''}.
+                  Saving as <strong>Published</strong> updates the live public record immediately. You can also save as <strong>Draft</strong> to unpublish temporarily, or use <strong>Save as New Revision</strong> to keep the original untouched.
                 </p>
               </div>
             </div>
@@ -1775,6 +1892,119 @@ export const DcmCmsManager: React.FC = () => {
                     placeholder="Optional internal editorial or methodology note..."
                     className="w-full text-xs p-2.5 border border-line rounded-lg focus:outline-none focus:border-brand-blue disabled:bg-slate-50"
                   />
+                </div>
+
+                {/* Editor-Selected Featured Daily Developments (Up to 3) */}
+                <div className="md:col-span-3 p-4 rounded-xl bg-slate-50 border border-line space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-bold text-ink">
+                        Editor-Selected Daily Developments (Optional · Up to 3)
+                      </div>
+                      <p className="text-[11px] text-mut mt-0.5">
+                        Pin up to 3 short developments immediately below the public map. Leave empty to auto-derive from approved state changes and linked evidence.
+                      </p>
+                    </div>
+                    {!isReadOnlyPublishedDaily && (editingPub.featuredDevelopments || []).length < 3 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const current = editingPub.featuredDevelopments || [];
+                          const nextItem: DcmFeaturedDevelopment = {
+                            stateCode: 'AB',
+                            category: 'new-evidence-no-change',
+                            headline: ''
+                          };
+                          setEditingPub((p) =>
+                            p ? { ...p, featuredDevelopments: [...current, nextItem] } : p
+                          );
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-xs font-mono font-bold text-ink cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5 text-brand-blue" />
+                        <span>Add Development ({(editingPub.featuredDevelopments || []).length}/3)</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {(editingPub.featuredDevelopments || []).length > 0 && (
+                    <div className="space-y-2.5">
+                      {(editingPub.featuredDevelopments || []).map((item, idx) => (
+                        <div
+                          key={idx}
+                          className="bg-white border border-line rounded-lg p-3 grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center"
+                        >
+                          <div className="md:col-span-3">
+                            <select
+                              disabled={isReadOnlyPublishedDaily}
+                              value={item.stateCode}
+                              onChange={(e) => {
+                                const next = [...(editingPub.featuredDevelopments || [])];
+                                next[idx] = { ...next[idx], stateCode: e.target.value };
+                                setEditingPub((p) => (p ? { ...p, featuredDevelopments: next } : p));
+                              }}
+                              className="w-full text-xs p-2 border border-line rounded-lg bg-white font-semibold"
+                            >
+                              {NIGERIA_37_JURISDICTIONS.map((j) => (
+                                <option key={j.code} value={j.code}>
+                                  {j.name} ({j.code})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="md:col-span-3">
+                            <select
+                              disabled={isReadOnlyPublishedDaily}
+                              value={item.category}
+                              onChange={(e) => {
+                                const next = [...(editingPub.featuredDevelopments || [])];
+                                next[idx] = {
+                                  ...next[idx],
+                                  category: e.target.value as DcmFeaturedDevelopmentCategory
+                                };
+                                setEditingPub((p) => (p ? { ...p, featuredDevelopments: next } : p));
+                              }}
+                              className="w-full text-xs p-2 border border-line rounded-lg bg-white font-mono"
+                            >
+                              <option value="colour-change">Change of colour</option>
+                              <option value="first-assessment">First assessment</option>
+                              <option value="new-evidence-no-change">New evidence — no colour change</option>
+                              <option value="correction">Correction</option>
+                            </select>
+                          </div>
+                          <div className="md:col-span-5">
+                            <input
+                              type="text"
+                              disabled={isReadOnlyPublishedDaily}
+                              value={item.headline}
+                              onChange={(e) => {
+                                const next = [...(editingPub.featuredDevelopments || [])];
+                                next[idx] = { ...next[idx], headline: e.target.value };
+                                setEditingPub((p) => (p ? { ...p, featuredDevelopments: next } : p));
+                              }}
+                              placeholder="Short neutral headline (e.g. Police confirm access after earlier convoy hold-up)"
+                              className="w-full text-xs p-2 border border-line rounded-lg bg-white"
+                            />
+                          </div>
+                          <div className="md:col-span-1 flex justify-end">
+                            {!isReadOnlyPublishedDaily && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const next = (editingPub.featuredDevelopments || []).filter((_, i) => i !== idx);
+                                  setEditingPub((p) => (p ? { ...p, featuredDevelopments: next } : p));
+                                }}
+                                aria-label={`Remove featured development ${idx + 1}`}
+                                className="p-1.5 rounded text-red-600 hover:bg-red-50 cursor-pointer"
+                              >
+                                <X className="w-4 h-4" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -2200,6 +2430,7 @@ export const DcmCmsManager: React.FC = () => {
                     <th className="py-2.5 px-3 min-w-[150px]">Direction</th>
                     <th className="py-2.5 px-3 min-w-[110px]">Confidence</th>
                     <th className="py-2.5 px-3 min-w-[240px]">Key Finding / Rationale</th>
+                    <th className="py-2.5 px-3 min-w-[200px]">Domain &amp; Practical Effect</th>
                     <th className="py-2.5 px-3 min-w-[160px]">Right of Response</th>
                     {isEditingDaily && <th className="py-2.5 px-3 min-w-[140px]">Last Substantive Review</th>}
                   </tr>
@@ -2323,11 +2554,44 @@ export const DcmCmsManager: React.FC = () => {
                           />
                         </td>
 
+                        <td className="py-2 px-3 space-y-1">
+                          <select
+                            disabled={rowLocked}
+                            value={(rec.monitoringDomains && rec.monitoringDomains[0]) || ''}
+                            onChange={e => {
+                              const val = e.target.value as DcmMonitoringDomain | '';
+                              handleStateFieldChange(
+                                j.code,
+                                'monitoringDomains',
+                                val ? [val] : []
+                              );
+                            }}
+                            className="w-full text-[11px] p-1 border border-line rounded-lg bg-white disabled:bg-slate-50"
+                          >
+                            <option value="">Primary domain (optional)...</option>
+                            {DCM_MONITORING_DOMAINS.map(domain => (
+                              <option key={domain} value={domain}>
+                                {domain}
+                              </option>
+                            ))}
+                          </select>
+                          <input
+                            type="text"
+                            disabled={rowLocked}
+                            value={rec.practicalCompetitivenessEffect || ''}
+                            onChange={e =>
+                              handleStateFieldChange(j.code, 'practicalCompetitivenessEffect', e.target.value)
+                            }
+                            placeholder="Practical effect on participation..."
+                            className="w-full text-[11px] p-1 border border-line rounded-lg bg-white disabled:bg-slate-50"
+                          />
+                        </td>
+
                         <td className="py-2 px-3">
                           <select 
                             disabled={rowLocked}
                             value={rec.rightOfResponseStatus || 'Not required'}
-                            onChange={e => handleStateFieldChange(j.code, 'rightOfResponseStatus', e.target.value)}
+                            onChange={e => handleStateFieldChange(j.code, 'rightOfResponseStatus', e.target.value as RightOfResponseStatus)}
                             className="w-full text-[11px] p-1.5 border border-line rounded-lg font-mono focus:outline-none focus:border-brand-blue bg-white disabled:bg-slate-50"
                           >
                             {RIGHT_OF_RESPONSE_OPTIONS.map(opt => (
@@ -2396,6 +2660,36 @@ export const DcmCmsManager: React.FC = () => {
                   </div>
                 </div>
               </div>
+
+              {/* Built-In Stage 2 Publication Checks */}
+              {livePublicationChecks.length > 0 && (
+                <div className="bg-white border border-line rounded-xl p-3.5 space-y-2 text-xs">
+                  <div className="font-mono font-bold uppercase tracking-wider text-[10px] text-mut">
+                    Built-In Publication Checks
+                  </div>
+                  <ul className="m-0 p-0 list-none divide-y divide-slate-100">
+                    {livePublicationChecks.map((chk) => (
+                      <li key={chk.id} className="py-1.5 flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <span className="font-semibold text-ink">{chk.label}</span>
+                          <span className="block text-[11px] text-mut">{chk.detail}</span>
+                        </div>
+                        <span
+                          className={`shrink-0 font-mono text-[10px] font-bold uppercase px-2 py-0.5 rounded ${
+                            chk.status === 'pass'
+                              ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                              : chk.status === 'warn'
+                                ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                                : 'bg-red-50 text-red-800 border border-red-200'
+                          }`}
+                        >
+                          {chk.status === 'pass' ? 'Pass' : chk.status === 'warn' ? 'Review' : 'Blocked'}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
 
               {/* Transparent Missing-Evidence Audit Note */}
               {liveConsistencyAudit && liveConsistencyAudit.warnings.length > 0 && (
@@ -2500,7 +2794,11 @@ export const DcmCmsManager: React.FC = () => {
                     className="px-5 py-2 rounded-xl text-xs font-mono font-bold uppercase tracking-wider bg-brand-green hover:bg-emerald-700 disabled:opacity-40 text-white shadow-sm flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
                   >
                     <Send className="w-3.5 h-3.5" />
-                    <span>{isSaving ? 'Publishing...' : 'Publish Daily Update'}</span>
+                    <span>
+                      {isSaving
+                        ? (isEditingPublished ? 'Updating...' : 'Publishing...')
+                        : (isEditingPublished ? 'Update Published Edition' : 'Publish Daily Update')}
+                    </span>
                   </button>
                 </div>
               )}

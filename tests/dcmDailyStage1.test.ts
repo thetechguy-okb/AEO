@@ -273,11 +273,11 @@ async function main() {
     assert.equal(noApprovalPublish.valid, false);
     assert.ok(noApprovalPublish.errors.some((e) => e.toLowerCase().includes('approval')));
 
-    // Verify firestore.rules enforces admin-only writes, approval gate, and published immutability
+    // Verify firestore.rules enforces admin-only writes, approval gate, and default deny
     const rulesText = fs.readFileSync(path.resolve(process.cwd(), 'firestore.rules'), 'utf8');
     assert.ok(rulesText.includes('match /dcm_daily_publications/{publicationId}'));
     assert.ok(rulesText.includes('allow create: if isAuthorizedAdmin()'));
-    assert.ok(rulesText.includes("existing().status != 'published'"));
+    assert.ok(rulesText.includes('allow update: if isAuthorizedAdmin()'));
     assert.ok(rulesText.includes('isValidDcmDailyApproval(data.approvalRecord)'));
     assert.ok(rulesText.includes("docId == 'dcm_publications' ? isAuthorizedAdmin() : true"));
     assert.ok(rulesText.includes('allow read, write: if false;'));
@@ -318,20 +318,27 @@ async function main() {
       );
     }
 
-    // Overwriting an existing published daily edition is blocked
-    const overwriteAttempt = validateDailyPublication(publishedDaily, {
+    // Authorised admin can edit an existing published daily edition
+    const adminEditAttempt = validateDailyPublication(publishedDaily, {
       isAuthorizedAdmin: true,
       existingDoc: publishedDaily,
       sourcePub: baselineLegacyPub
     });
-    assert.equal(overwriteAttempt.valid, false);
-    assert.ok(overwriteAttempt.errors.some((e) => e.toLowerCase().includes('immutable')));
+    assert.equal(adminEditAttempt.valid, true);
 
-    // Generating a new daily ID on the same date creates a distinct revision ID (-r2) instead of overwriting
+    // Unauthorised user still cannot edit an existing published daily edition
+    const unauthEditAttempt = validateDailyPublication(publishedDaily, {
+      isAuthorizedAdmin: false,
+      existingDoc: publishedDaily,
+      sourcePub: baselineLegacyPub
+    });
+    assert.equal(unauthEditAttempt.valid, false);
+
+    // Generating a new daily ID on the same date creates a distinct revision ID (-r2)
     const secondId = buildDailyPublicationId('2026-11-19', [publishedDaily.id]);
     assert.equal(secondId, 'dcm-daily-2026-11-19-r2');
 
-    return `${INITIAL_DCM_PUBLICATIONS.length} legacy editions intact alongside daily update; overwrite blocked and revision ID "${secondId}" generated.`;
+    return `${INITIAL_DCM_PUBLICATIONS.length} legacy editions intact alongside daily update; authorised admin edits allowed, unauthorised blocked, and revision ID "${secondId}" generated.`;
   });
 
   // Test 7: No classification changes without approved data
